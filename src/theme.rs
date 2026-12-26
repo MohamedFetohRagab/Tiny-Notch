@@ -1,0 +1,243 @@
+//! Single design system for every page: sizes, colors, spacing, radii.
+//! Notch proportions modeled on the Dynamic-Island style: a small
+//! collapsed pill flush to the top edge that springs open.
+//! Geometry/palette adopted from Notchi (MIT, NiAlCa — see
+//! README attribution): 150x30 r14 closed, 310x60 r19 peek,
+//! 220x36 r16 HUD, 420-wide page r32, black island, white
+//! 0.96/0.62/0.50 text, 0.07 border, 0.08/0.15 surfaces.
+
+use eframe::egui;
+
+pub const COLLAPSED_W: f32 = 150.0;
+pub const COLLAPSED_H: f32 = 30.0;
+pub const PEEK_W: f32 = 340.0;
+pub const PEEK_H: f32 = 68.0;
+/// HUD peeks (volume/brightness/caps/language/mic). v10: was
+/// 220x36, but inner padding (16,12) left only 188x12 of
+/// content height, clipping text/icons vertically.
+pub const HUD_W: f32 = 260.0;
+pub const HUD_H: f32 = 48.0;
+pub const EXPANDED_W: f32 = 440.0;
+pub const EXPANDED_H: f32 = 268.0;
+
+/// v9 animation architecture: ONE fixed-size transparent window,
+/// sized for the largest expanded notch (Settings sliders max
+/// 560x400) plus shoulder/bottom margin. The pill is animated
+/// purely in the painter inside it — the OS window is never
+/// resized per frame (that was the collapse jank: Windows
+/// compositor + DPI rounding on every viewport resize).
+/// Clicks outside the pill pass through via WS_EX_TRANSPARENT
+/// toggling + a pill-shaped window region (v10; v9's
+/// HTTRANSPARENT subclass never forwarded clicks to other apps).
+pub const WIN_W: f32 = 608.0;
+pub const WIN_H: f32 = 408.0;
+
+pub const RADIUS_COLLAPSED: f32 = 14.0;
+pub const RADIUS_EXPANDED: f32 = 32.0;
+pub const RADIUS_CARD: f32 = 18.0;
+
+pub const PAD: f32 = 18.0;
+pub const NAV_H: f32 = 44.0;
+
+// ---- v15 whole-notch styles ----
+// One palette drives bg/card/border/text everywhere, so the
+// Settings style selector re-skins the entire notch at once.
+// Glass is semi-transparent dark + bright rim/highlight.
+// Acrylic (v15 revision, user: "كان شكله جامد اوي") enables the
+// real Windows acrylic backdrop (DWM system backdrop /
+// SetWindowCompositionAttribute, see win::set_acrylic) and uses
+// a more translucent tint so the blurred desktop shows through;
+// other styles turn the backdrop off.
+#[derive(Clone, Copy)]
+pub struct Palette {
+    pub bg: (u8,u8,u8,u8), pub card: (u8,u8,u8,u8), pub card_hover: (u8,u8,u8,u8),
+    pub border: (u8,u8,u8,u8), pub text: (u8,u8,u8,u8), pub dim: (u8,u8,u8,u8),
+    pub faint: (u8,u8,u8,u8), pub accent: (u8,u8,u8),
+}
+pub const STYLES: &[(&str,&str,Palette)] = &[
+    // v16: every style is (near-)opaque and self-coherent.
+    // Research conclusion: DWM system backdrop (Acrylic/Mica)
+    // needs a non-layered window, dark-mode attribute set first,
+    // and transparent clear; our fixed WS_EX_LAYERED click-through
+    // window + pill region makes DWM paint the backdrop over the
+    // WHOLE 608x408 window (user screenshot: gray wash + diagonal
+    // mesh lines). So Acrylic/Glass are redesigned as solid
+    // frosted variants that actually look good in egui.
+    ("classic","Classic Black",Palette{bg:(8,8,10,255),card:(255,255,255,22),card_hover:(255,255,255,40),border:(255,255,255,24),text:(255,255,255,248),dim:(255,255,255,170),faint:(255,255,255,132),accent:(56,189,248)}),
+    ("acrylic","Acrylic",Palette{bg:(32,40,52,255),card:(255,255,255,34),card_hover:(255,255,255,56),border:(255,255,255,72),text:(255,255,255,252),dim:(226,238,255,215),faint:(205,222,245,175),accent:(125,211,252)}),
+    ("glass","Glass",Palette{bg:(24,29,38,255),card:(255,255,255,30),card_hover:(255,255,255,52),border:(255,255,255,58),text:(255,255,255,250),dim:(232,240,252,200),faint:(210,224,242,160),accent:(147,197,253)}),
+    ("midnight","Midnight Blue",Palette{bg:(8,18,40,255),card:(96,165,250,34),card_hover:(96,165,250,58),border:(147,197,253,56),text:(239,246,255,252),dim:(191,219,254,205),faint:(160,200,250,165),accent:(96,165,250)}),
+    ("light","Light",Palette{bg:(243,245,248,255),card:(15,23,42,20),card_hover:(15,23,42,36),border:(15,23,42,42),text:(15,23,42,250),dim:(51,65,85,220),faint:(90,105,128,205),accent:(2,132,199)}),
+    ("sunset","Sunset",Palette{bg:(34,16,26,255),card:(251,146,60,34),card_hover:(251,146,60,58),border:(253,186,116,58),text:(255,247,237,252),dim:(254,215,170,210),faint:(240,195,150,175),accent:(251,146,60)}),
+];
+static CURRENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+pub fn set_style(name:&str){
+    let i=STYLES.iter().position(|(n,_,_)|*n==name).unwrap_or(0);
+    CURRENT.store(i,std::sync::atomic::Ordering::Relaxed);
+}
+pub fn palette()->Palette{STYLES[CURRENT.load(std::sync::atomic::Ordering::Relaxed).min(STYLES.len()-1)].2}
+pub fn current_style()->&'static str{STYLES[CURRENT.load(std::sync::atomic::Ordering::Relaxed).min(STYLES.len()-1)].0}
+pub fn is_acrylic()->bool{current_style()=="acrylic"}
+pub fn style_accent()->egui::Color32{let a=palette().accent;egui::Color32::from_rgb(a.0,a.1,a.2)}
+fn c(t:(u8,u8,u8,u8))->egui::Color32{egui::Color32::from_rgba_unmultiplied(t.0,t.1,t.2,t.3)}
+pub fn bg() -> egui::Color32 { c(palette().bg) }
+pub fn card() -> egui::Color32 { c(palette().card) }
+pub fn card_hover() -> egui::Color32 { c(palette().card_hover) }
+pub fn border() -> egui::Color32 { c(palette().border) }
+pub fn text() -> egui::Color32 { c(palette().text) }
+pub fn text_dim() -> egui::Color32 { c(palette().dim) }
+pub fn text_faint() -> egui::Color32 { c(palette().faint) }
+
+pub fn title(s: &str) -> egui::RichText {
+    egui::RichText::new(crate::arabic::shape(s))
+        .size(15.5)
+        .strong()
+        .color(text())
+}
+pub fn body(s: &str) -> egui::RichText {
+    egui::RichText::new(crate::arabic::shape(s))
+        .size(13.0)
+        .color(text())
+}
+pub fn dim(s: &str) -> egui::RichText {
+    egui::RichText::new(crate::arabic::shape(s))
+        .size(12.0)
+        .color(text_dim())
+}
+pub fn faint(s: &str) -> egui::RichText {
+    egui::RichText::new(crate::arabic::shape(s))
+        .size(11.0)
+        .color(text_faint())
+}
+pub fn section(s: &str) -> egui::RichText {
+    egui::RichText::new(crate::arabic::shape(s).to_uppercase())
+        .size(10.5)
+        .strong()
+        .color(text_faint())
+}
+
+/// Non-selectable label (user-select: none, v11). EVERY text
+/// element goes through here or Label::selectable(false) —
+/// never ui.label, whose selectability depends on style state.
+pub fn label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Response {
+    ui.add(egui::Label::new(text).selectable(false))
+}
+
+/// Card frame used by list rows and settings groups.
+pub fn card_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(card())
+        .stroke(egui::Stroke::new(1.0_f32, border()))
+        .corner_radius(RADIUS_CARD)
+        .inner_margin(egui::Margin::symmetric(14, 10))
+}
+
+/// Empty-state block: big native icon in a tinted circle, title, hint.
+pub fn empty_state(ui: &mut egui::Ui, glyph: crate::icons::Icon, head: &str, hint: &str, accent: egui::Color32) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(18.0);
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::hover());
+        ui.painter().circle_filled(rect.center(), 28.0, accent.gamma_multiply(0.16));
+        crate::icons::draw(ui.painter(), rect.center(), glyph, 26.0, accent);
+        ui.add_space(6.0);
+        label(ui, title(head));
+        ui.add_space(2.0);
+        label(ui, dim(hint));
+    });
+}
+
+/// Every clickable element shows the hand/pointer cursor on hover.
+/// Wrap every interactable response with this.
+pub fn pointer(resp: egui::Response) -> egui::Response {
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// iOS-style toggle switch. Returns true when flipped.
+pub fn toggle(ui: &mut egui::Ui, on: &mut bool, accent: egui::Color32) -> bool {
+    let size = egui::vec2(40.0, 23.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
+    let resp = pointer(resp);
+    let t = ui.ctx().animate_bool(resp.id, *on);
+    let track = egui::Color32::from_rgba_unmultiplied(
+        lerp_u8(70, accent.r(), t),
+        lerp_u8(70, accent.g(), t),
+        lerp_u8(76, accent.b(), t),
+        255,
+    );
+    ui.painter().rect_filled(rect, 11.5, track);
+    let knob_x = egui::lerp((rect.min.x + 11.5)..=(rect.max.x - 11.5), t);
+    ui.painter()
+        .circle_filled(egui::pos2(knob_x, rect.center().y), 9.0, egui::Color32::WHITE);
+    if resp.clicked() {
+        *on = !*on;
+        return true;
+    }
+    false
+}
+
+fn lerp_u8(a: u8, b: u8, t: f32) -> u8 {
+    (a as f32 + (b as f32 - a as f32) * t).round() as u8
+}
+
+/// Settings row: label left, control right, inside a card group.
+pub fn row(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        crate::theme::label(ui, body(label));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            add(ui);
+        });
+    });
+}
+
+/// Round icon button with hover fill. Returns true when clicked.
+pub fn icon_button(
+    ui: &mut egui::Ui,
+    glyph: crate::icons::Icon,
+    diameter: f32,
+    icon_size: f32,
+    color: egui::Color32,
+    hover_fill: egui::Color32,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(diameter, diameter), egui::Sense::click());
+    let resp = pointer(resp);
+    let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
+    if hover > 0.01 {
+        ui.painter().circle_filled(rect.center(), diameter / 2.0, hover_fill.gamma_multiply(hover));
+    }
+    crate::icons::draw(ui.painter(), rect.center(), glyph, icon_size, color);
+    resp.clicked()
+}
+
+/// One-line text that crops with an ellipsis instead of wrapping.
+pub fn one_line(ui: &mut egui::Ui, text: egui::RichText, width: f32) {
+    ui.add_sized(
+        [width.max(20.0), 18.0],
+        egui::Label::new(text).truncate().selectable(false),
+    );
+}
+
+/// First line of a possibly multi-line string, whitespace collapsed.
+pub fn preview_line(s: &str) -> String {
+    s.lines()
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// v19 accent picker choices (Settings > Appearance). The
+/// chosen color overrides the style accent everywhere the
+/// accent is used, on every style, and persists in config.
+pub const ACCENTS: &[(&str, (u8, u8, u8))] = &[
+    ("Sky", (56, 189, 248)),
+    ("Blue", (59, 130, 246)),
+    ("Violet", (167, 139, 250)),
+    ("Pink", (244, 114, 182)),
+    ("Red", (248, 113, 113)),
+    ("Orange", (251, 146, 60)),
+    ("Amber", (251, 191, 36)),
+    ("Green", (74, 222, 128)),
+    ("Teal", (45, 212, 191)),
+    ("White", (245, 245, 245)),
+];
