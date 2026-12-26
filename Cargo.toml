@@ -1,0 +1,70 @@
+[package]
+name = "tiny-notch"
+version = "0.19.0"
+edition = "2021"
+description = "A customizable Windows notch: music, notifications, devices, pen, shelf, shortcuts, timer and more, in one small pill at the top of the screen."
+license = "MIT"
+authors = ["Mohamed Fetoh Ragab"]
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
+arabic_reshaper = "0.4"
+unicode-bidi = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows = { version = "0.60", features = [
+    "Foundation",
+    "ApplicationModel",
+    "Win32_Storage_FileSystem",
+    "Foundation_Collections",
+    "Media_Control",
+    "UI_Notifications",
+    "UI_Notifications_Management",
+    "Devices_Bluetooth",
+    "Media_Devices",
+    "Win32_Devices_Bluetooth",
+    "Win32_System_WinRT",
+    "Devices_Bluetooth_GenericAttributeProfile",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_Globalization",
+    "Devices_Enumeration",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Time",
+    "Win32_System_Power",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Devices_Display",
+    "Win32_UI_Shell",
+    "Win32_UI_Controls_Dialogs",
+    "Win32_System_Ole",
+    "Win32_System_SystemServices",
+    "Win32_System_Memory",
+    "Win32_System_DataExchange",
+    "Win32_System_Threading",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+] }
+windows-collections = "0.1"
+windows-core = "0.60"
+windows-future = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+strip = true
+codegen-units = 1
+panic = "abort"
