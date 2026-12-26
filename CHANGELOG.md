@@ -1,0 +1,133 @@
+# Changelog
+
+All notable changes to Tiny Notch. Versions were built and tested
+iteratively on a real Windows machine.
+
+## 0.19.0
+
+- Renamed to **Tiny Notch** (exe, installer, shortcut, tray,
+  settings folder). Old Tony Notch settings are migrated and
+  the old install is cleaned up by the installer.
+- Accent color picker is back in Settings > Appearance:
+  pick a color and it applies across every style.
+- Idle GIF: upload a GIF in Settings and it plays in the
+  collapsed pill when idle, instead of the default mascot.
+- Apps show real program icons (tiles and the installed-apps
+  picker); the picker search is redesigned and closes once
+  you choose an app.
+- GitHub Actions workflow builds the Windows app + installer
+  and publishes a release zip on version tags.
+
+## 0.18.0
+
+- Notification card trash fixed: the card-wide click overlay was
+  swallowing the trash click, so dismissing never fired.
+- Apps: Add app fixed — the installed-apps picker now actually
+  opens (instantly, with a loading state while the Start Menu
+  scan runs in the background).
+- Shelf redesigned: no harsh bordered box, new clean vault icon,
+  file-type badges on tiles.
+- Water page is all English ("Drink water" / "Drink").
+- Removed the diagnostic line from the Notifications page.
+
+## 0.17.0
+
+- Notification cards redesigned from scratch: no app-name text
+  (the icon says it), title + short preview, trash at the far
+  right with the sent time under it, and a much more compact card
+  so more notifications fit on screen.
+- Proper app icon everywhere: exe, installer, Start Menu
+  shortcut, Settings > Apps entry, tray, and window.
+
+## 0.16.0
+
+- All six styles fixed (Acrylic/Glass are clean solid frosted
+  palettes; the real Windows backdrop blur washed the transparent
+  window gray, so it is no longer used).
+- Album art stays in sync with the current track; transport is
+  Spotify/Apple style with a big white Play circle and clean
+  filled prev/next glyphs.
+- Shelf: no "Drop files here" paragraph; the same file cannot be
+  added twice.
+- Apps: Add opens the installed-apps list directly.
+- Pen: Start drawing text is crisp; eraser starts at 100 px and
+  the size control adjusts the active tool, with pen and eraser
+  sizes remembered separately.
+- Notifications: click a card or peek to open its app.
+
+## 0.15.0
+
+- Notifications rewritten from scratch (event-driven listener with
+  timeouts and a diagnostic line when the page is empty).
+- Styles for the whole notch, Shelf page (drag files in/out,
+  10 MB limit), Apps shortcuts page, bigger eraser.
+- Music beats as a full-page background; roomier pages;
+  smooth anti-aliased corners and shoulders.
+
+## 0.14.0
+
+- Notification reliability fixes; seek bar is instant and
+  accurate; auto-hide off by default.
+
+## 0.13.0
+
+- Timer page (timer, Pomodoro, stopwatch); right-click to hide
+  the notch; seamless shoulders; Spotify-style seek bar.
+
+## 0.12.0
+
+- "Alerts" renamed to Notifications with a new bell; accent color
+  picker removed; wider transport buttons; times under the seek
+  bar.
+
+## 0.11.0
+
+- Album art fills its box exactly; interactive seek bar; text is
+  no longer selectable anywhere.
+
+## 0.10.0
+
+- Click-through outside the pill; peeks no longer clipped;
+  connected devices and battery shown reliably.
+
+## 0.9.0
+
+- New fixed-window architecture with spring animation matching
+  the reference feel; 12-hour clock with no AM/PM.
+
+## 0.8.0
+
+- Music page rebuilt; two-way notification sync with Windows;
+  compact pen page with an instant eraser.
+
+## 0.7.0
+
+- Simple thin custom icon set.
+
+## 0.6.0
+
+- Truly background-only: no taskbar button; pointer cursor on
+  every button; auto-hide retract/reveal.
+
+## 0.5.0
+
+- Notification peek shows the real app icon.
+
+## 0.4.0
+
+- Real app logos on notification cards; pen draws on the actual
+  screen via a transparent overlay.
+
+## 0.3.0
+
+- Installer/uninstaller, tray icon, Arabic text shaping,
+  notification cards with trash and Clear All.
+
+## 0.2.0
+
+- Clock centered and flush with the top edge; settings rebuilt.
+
+## 0.1.0
+
+- First version: clock + bell pill, hover pages (Music,
+  Notifications, Devices, Pen, Water, Settings), HUD peeks.
