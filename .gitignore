@@ -1,0 +1,26 @@
+# Rust build output
+/target/
+**/*.rs.bk
+
+# Release packages / binaries
+*.zip
+*.exe
+*.msi
+
+# Local preview renders (regenerated during development)
+preview-*.png
+
+# Personal / runtime config
+tiny-notch.json
+tony-notch.json
+idle.gif
+*.local.json
+.env
+.env.*
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
