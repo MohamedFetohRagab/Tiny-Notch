@@ -1,6 +1,6 @@
 [package]
 name = "tiny-notch"
-version = "0.19.0"
+version = "0.20.0"
 edition = "2021"
 description = "A customizable Windows notch: music, notifications, devices, pen, shelf, shortcuts, timer and more, in one small pill at the top of the screen."
 license = "MIT"
