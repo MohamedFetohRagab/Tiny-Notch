@@ -100,10 +100,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                     }
                 });
                 ui.add_space(3.0);
-                theme::label(
-                    ui,
-                    theme::faint("Frosted solid styles, readable on any wallpaper."),
-                );
+                theme::label(ui, theme::faint("Tinted follows the album art."));
                 ui.add_space(10.0);
                 // v19 accent picker (back by request): swatches
                 // override the style accent on every style.
@@ -386,6 +383,18 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 ui.add_space(7.0);
                 ui.separator();
                 ui.add_space(7.0);
+                icon_row(
+                    ui,
+                    icons::BELL,
+                    accent,
+                    "Hide message text in pop-ups",
+                    |ui| {
+                        if theme::toggle(ui, &mut cfg.private_notifications, accent) {
+                            changed = true;
+                        }
+                    },
+                );
+                ui.add_space(7.0);
                 icon_row(ui, icons::MIC, accent, "Mic-in-use indicator", |ui| {
                     if theme::toggle(ui, &mut cfg.mic_indicator, accent) {
                         changed = true;
@@ -405,7 +414,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
             theme::label(
                 ui,
                 theme::faint(&format!(
-                    "Tiny Notch {} · Settings: {}",
+                    "Brim {} · Settings: {}",
                     env!("CARGO_PKG_VERSION"),
                     crate::config::config_path().display()
                 )),
