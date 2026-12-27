@@ -25,7 +25,7 @@ pub fn ui(
             ui,
             icons::BELL,
             "Notification access is off",
-            "Windows Settings > Privacy & security > Notifications: allow apps to access your notifications, then restart Tiny Notch.",
+            "Windows Settings > Privacy & security > Notifications: allow apps to access your notifications, then restart Brim.",
             accent,
         );
         return;
