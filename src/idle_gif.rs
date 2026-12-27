@@ -23,9 +23,7 @@ impl IdleGif {
         if self.frames.is_empty() || self.total.is_zero() {
             return self.frames.first().map(|(t, _)| t);
         }
-        let mut t = Duration::from_nanos(
-            (elapsed.as_nanos() % self.total.as_nanos()) as u64,
-        );
+        let mut t = Duration::from_nanos((elapsed.as_nanos() % self.total.as_nanos()) as u64);
         for (tex, delay) in &self.frames {
             if t < *delay {
                 return Some(tex);
@@ -78,11 +76,7 @@ pub fn load_idle_gif(ctx: &egui::Context, bytes: &[u8]) -> Result<IdleGif, Strin
         };
         let size = [img.width() as usize, img.height() as usize];
         let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
-        let tex = ctx.load_texture(
-            format!("idle-gif-{i}"),
-            color,
-            egui::TextureOptions::LINEAR,
-        );
+        let tex = ctx.load_texture(format!("idle-gif-{i}"), color, egui::TextureOptions::LINEAR);
         out.push((tex, delay));
     }
     Ok(IdleGif { frames: out, total })
@@ -109,7 +103,9 @@ pub fn store_idle_gif(src: &std::path::Path) -> Result<String, String> {
 
 pub fn remove_idle_gif(name: &str) {
     if !name.is_empty() {
-        let _ = std::fs::remove_file(crate::config::config_dir().join(name));
+        if let Err(e) = std::fs::remove_file(crate::config::config_dir().join(name)) {
+            crate::log::warn(&format!("idle gif delete failed: {e}"));
+        }
     }
 }
 
