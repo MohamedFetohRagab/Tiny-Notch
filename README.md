@@ -26,6 +26,10 @@
 | --- | --- | --- |
 | ![Shelf](docs/screenshots/shelf.png) | ![Apps](docs/screenshots/apps.png) | ![Settings](docs/screenshots/settings-styles.png) |
 
+| Pen | Devices | |
+| --- | --- | --- |
+| ![Pen](docs/screenshots/pen.png) | ![Devices](docs/screenshots/devices.png) | |
+
 ## What it is
 
 Tiny Notch sits flush with the top edge of the screen as a small
