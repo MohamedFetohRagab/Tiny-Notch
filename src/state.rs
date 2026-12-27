@@ -162,6 +162,7 @@ pub enum DeviceCmd {
 /// Commands coming from the system-tray icon menu.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TrayCmd {
+    Open,
     OpenSettings,
     ToggleVisible,
     Quit,
