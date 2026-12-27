@@ -1,179 +1,245 @@
 use crate::icons;
+use crate::lyrics::Lyrics;
 use crate::state::{MediaCmd, MediaState};
 use crate::theme;
 use eframe::egui;
 use std::sync::mpsc::Sender;
 
-/// Music page (v11 precise grid):
-/// - 64x64 square art, cover-filled edge to edge (texture is
-///   pre-cropped square at decode; maintain_aspect_ratio(false)
-///   so egui cannot letterbox it — that was the v8-v10 bug).
-/// - Title/artist block aligned to the art's top/bottom.
-/// - Full-width instant seek bar aligned with art left edge
-///   and content right edge; times under the bar (v12).
-/// - Transport centered. v13: NO background beats anywhere near
-///   the seek bar (dots before the thumb ruined position
-///   readability); a small equalizer sits top-right instead.
-/// - Seek bar is Spotify-style: 4px track, white played,
-///   white-0.25 remaining, always-visible round thumb.
+/// Music page v21, redesigned after the wyspa/Ripple Island
+/// screenshot the user sent (MIT, style inspiration only):
+/// Album art is a SQUARE left panel, vertically centered in
+/// the content area (user 27 Dec 22:29: square, not a
+/// rectangle); title right with the lyrics
+/// toggle beside it in the same row (struck through when off,
+/// synced with Settings); title only plus one small artist
+/// line (no album, user 27 Dec 22:34); a small-font lyrics
+/// area under the title exists ONLY while lyrics are enabled
+/// (disabled = the space collapses entirely); OUR normal Spotify-style seek bar (4px, white played,
+/// gray remaining, round thumb) unchanged; times under it;
+/// transport buttons wide across the remaining area under the
+/// bar. NO volume control at all (user feedback 27 Dec 22:26).
+/// Beats keep animating across the whole page background
+/// (user request), behind everything, flat on pause.
+/// On the Glass style an album-colour gradient tints the page.
+#[allow(clippy::too_many_arguments)]
 pub fn ui(
     ui: &mut egui::Ui,
     media: &MediaState,
     thumb: Option<&egui::TextureHandle>,
     cmd: &Sender<MediaCmd>,
     accent: egui::Color32,
-) {
-    if !media.has_session || (media.title.is_empty() && media.artist.is_empty()) {
+    lyrics: Option<&Lyrics>,
+    show_lyrics: &mut bool,
+    art_tint: Option<egui::Color32>,
+) -> bool {
+    // Returns true when the lyrics toggle changed (caller saves).
+    let mut changed = false;
+    if !media.has_session
+        || (media.title.is_empty() && media.artist.is_empty() && !media.playing)
+    {
         theme::empty_state(
             ui,
             icons::MUSIC,
             "Nothing playing",
-            "Play something in YouTube, Spotify, or any app",
+            "Play something in YouTube, Spotify, Anghami, or any app",
             accent,
         );
-        return;
+        return changed;
     }
     let time = ui.input(|i| i.time) as f32;
-    // Optimistic play/pause (v14): icon/state flip the instant
-    // the button is pressed, reconciled when the session poll
-    // confirms (or after 2s, or on track change).
     let playing = effective_playing(ui, media);
     let full = ui.max_rect();
-
-    // Reserve the whole content area; lay out on an exact grid.
     let (area, _) = ui.allocate_exact_size(full.size(), egui::Sense::hover());
     let left = area.min.x;
     let right = area.max.x;
-    let top = area.min.y;
 
-    // --- Beats: FULL page background (v15 user request):
-    // full width, full height, behind everything, light blue,
-    // animated while playing, flat/stopped on pause. Drawn
-    // first; seek bar + thumb draw on top with a soft scrim
-    // behind the bar zone so position stays unmistakable.
+    // Glass tint gradient from the album colour (v21).
+    if theme::is_glass() {
+        if let Some(tint) = art_tint {
+            let bands = 12;
+            for i in 0..bands {
+                let t = i as f32 / bands as f32;
+                let y0 = area.min.y + area.height() * t;
+                let y1 = area.min.y + area.height() * (t + 1.0 / bands as f32);
+                let alpha = 0.48 * (1.0 - t * 0.65);
+                ui.painter().rect_filled(
+                    egui::Rect::from_min_max(egui::pos2(left - 10.0, y0), egui::pos2(right + 10.0, y1 + 1.0)),
+                    0.0,
+                    tint.gamma_multiply(alpha),
+                );
+            }
+        }
+    }
     background_beats(ui.painter(), area, time, playing, accent);
 
-    // --- Art: exact 64x64 square at top-left. ---
-    let art = 64.0;
-    let art_rect = egui::Rect::from_min_size(egui::pos2(left, top), egui::vec2(art, art));
+    // Transport row height at the bottom of the right column.
+    // Album art: SQUARE, vertically centered in its area
+    // (user 27 Dec 22:29 — not a rectangle). Side keeps the
+    // left column width from the approved preview so the
+    // right column keeps its room.
+    let cards_h = 52.0;
+    let art_side = (area.height() * 0.86).min(area.width() * 0.42).min(area.height());
+    let art_w = art_side;
+    let art_h = art_side;
+    let art_rect = egui::Rect::from_center_size(
+        egui::pos2(left + art_side / 2.0, area.center().y),
+        egui::vec2(art_side, art_side),
+    );
+    // One aligned block (user 27 Dec 22:39): the right column
+    // (title, lyrics toggle/lines, seek bar, transport) shares
+    // the art box's exact top and bottom edges — title never
+    // sits above the art, transport never below it.
+    let block_top = art_rect.min.y;
+    let block_bottom = art_rect.max.y;
+    let cards_y = block_bottom - cards_h;
     if let Some(tex) = thumb {
-        ui.put(
+        // Cover-crop via UVs so the panel fills without stretching.
+        let ts = tex.size_vec2();
+        let scale = (art_w / ts.x).max(art_h / ts.y);
+        let vis = egui::vec2(art_w / (ts.x * scale), art_h / (ts.y * scale));
+        let uv = egui::Rect::from_center_size(egui::pos2(0.5, 0.5), vis);
+        // Overflow hidden (user 27 Dec 22:34): clip strictly
+        // to the rounded art box so no corner of the image
+        // can spill outside it.
+        let mut art_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(art_rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        art_ui.set_clip_rect(art_rect);
+        art_ui.put(
             art_rect,
             egui::Image::new(tex)
+                .uv(uv)
                 .maintain_aspect_ratio(false)
-                .fit_to_exact_size(egui::vec2(art, art))
-                .corner_radius(14.0),
+                .fit_to_exact_size(egui::vec2(art_w, art_h))
+                .corner_radius(16.0),
         );
     } else {
-        ui.painter().rect_filled(art_rect, 14.0, theme::card_hover());
-        icons::draw(ui.painter(), art_rect.center(), icons::MUSIC, 28.0, accent);
+        ui.painter().rect_filled(art_rect, 16.0, theme::card_hover());
+        icons::draw(ui.painter(), art_rect.center(), icons::MUSIC, 40.0, accent);
     }
-    if playing {
-        ui.painter().rect_stroke(
-            art_rect,
-            14.0,
-            egui::Stroke::new(1.5_f32, accent.gamma_multiply(0.55)),
-            egui::StrokeKind::Inside,
-        );
-    }
-
-    // --- Title/artist aligned with the art block. ---
-    let text_x = left + art + 14.0;
-    // Reserve top-right corner for the mini equalizer.
-    let text_w = (right - text_x).max(80.0);
-    let title = if media.title.is_empty() {
-        "Unknown title"
-    } else {
-        &media.title
-    };
-    let mut text_ui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(egui::Rect::from_min_size(
-                egui::pos2(text_x, top + 9.0),
-                egui::vec2(text_w, art - 9.0),
-            ))
-            .layout(egui::Layout::top_down(egui::Align::Min)),
+    ui.painter().rect_stroke(
+        art_rect,
+        16.0,
+        egui::Stroke::new(1.0_f32, theme::border()),
+        egui::StrokeKind::Inside,
     );
-    theme::one_line(
-        &mut text_ui,
-        egui::RichText::new(crate::arabic::shape(&theme::preview_line(title)))
-            .size(15.5)
-            .strong()
-            .color(theme::text()),
-        text_w,
-    );
-    if !media.artist.is_empty() {
-        text_ui.add_space(3.0);
-        theme::one_line(
-            &mut text_ui,
-            egui::RichText::new(crate::arabic::shape(&media.artist))
-                .size(12.5)
-                .color(theme::text_dim()),
-            text_w,
-        );
-    }
 
-
-    // --- Seek bar: full width, left edge = art left edge. ---
-    // Instant (live extrapolated position), Spotify-style bar
-    // (v13), song times UNDER the bar (current left, total right).
-    let seek_y = top + art + 14.0;
+    let text_x = left + art_w + 16.0;
+    let text_w = (right - text_x).max(90.0);
+    let title = if media.title.is_empty() { "Unknown title" } else { &media.title };
     let live_pos = live_position(ui, media, playing);
+
+    // Title / artist / lyrics start exactly at the art box's
+    // top edge (aligned block, user 27 Dec 22:39).
+    let mut y = block_top;
+    let line = |ui: &mut egui::Ui, y: f32, text: &str, size: f32, strong: bool, color: egui::Color32| {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_size(egui::pos2(text_x, y), egui::vec2(text_w, size + 6.0)))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        let mut rt = egui::RichText::new(crate::arabic::shape(&theme::preview_line(text)))
+            .size(size)
+            .color(color);
+        if strong {
+            rt = rt.strong();
+        }
+        theme::one_line(&mut child, rt, text_w);
+    };
+    // Title row: song title, lyrics toggle beside it in the
+    // same flow at the right end (user 27 Dec 22:26).
+    let toggle_rect = egui::Rect::from_min_size(
+        egui::pos2(right - 40.0, y),
+        egui::vec2(40.0, 34.0),
+    );
+    {
+        let title_w = (text_w - 48.0).max(60.0);
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(egui::Rect::from_min_size(egui::pos2(text_x, y), egui::vec2(title_w, 23.0)))
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        theme::one_line(
+            &mut child,
+            egui::RichText::new(crate::arabic::shape(&theme::preview_line(title)))
+                .size(17.0)
+                .strong()
+                .color(theme::text()),
+            title_w,
+        );
+    }
+    if lyrics_toggle(ui, toggle_rect, *show_lyrics, accent) {
+        *show_lyrics = !*show_lyrics;
+        changed = true;
+    }
+    y += 26.0;
+    // Title only + one small artist line; no album line
+    // (user 27 Dec 22:34: not lots of info).
+    if !media.artist.is_empty() {
+        line(ui, y, &media.artist, 11.5, false, theme::text_dim());
+        y += 16.0;
+    }
+    // Lyrics area: exists only while enabled, very small
+    // font; disabled = no space at all (layout collapses).
+    if *show_lyrics {
+        y += 6.0;
+        if let Some(lyrics) = lyrics {
+            let (cur, next) = lyrics.current_next(live_pos, media.duration_secs);
+            if let Some(cur) = cur {
+                line(ui, y, cur, 11.5, true, theme::text());
+                y += 15.0;
+            }
+            if let Some(next) = next {
+                line(ui, y, next, 11.0, false, theme::text_faint());
+            }
+        }
+    }
+
+    // Normal seek bar + times, pinned above transport.
     if media.duration_secs > 1.0 {
         let seek_rect = egui::Rect::from_min_size(
-            egui::pos2(left, seek_y),
-            egui::vec2(right - left, 20.0),
+            egui::pos2(text_x, cards_y - 40.0),
+            egui::vec2(text_w, 18.0),
         );
-        // Soft scrim so beats never fight the bar/thumb.
-        let scrim = egui::Rect::from_min_size(
-            egui::pos2(left - 6.0, seek_y - 3.0),
-            egui::vec2(right - left + 12.0, 42.0),
-        );
-        ui.painter().rect_filled(scrim, 12.0, theme::bg().gamma_multiply(0.55));
         seek_bar(ui, seek_rect, media, live_pos, cmd, accent);
-        let times_y = seek_y + 21.0;
+        let times_y = cards_y - 16.0;
         let font = egui::FontId::proportional(11.0);
         ui.painter().text(
-            egui::pos2(left, times_y),
+            egui::pos2(text_x, times_y),
             egui::Align2::LEFT_TOP,
             fmt_time(live_pos),
             font.clone(),
             theme::text_dim(),
         );
+        let remaining = (media.duration_secs - live_pos).max(0.0);
         ui.painter().text(
             egui::pos2(right, times_y),
             egui::Align2::RIGHT_TOP,
-            fmt_time(media.duration_secs),
+            format!("-{}", fmt_time(remaining)),
             font,
             theme::text_dim(),
         );
     }
 
-    // --- Transport (v15 revision): prev/next stay glassy
-    // circles as before; Play/Pause is a BIG accent pill,
-    // noticeably larger than the others (user's idea). The
-    // v15 all-circular white design was rejected.
-    let transport_y = seek_y + 46.0;
-    // v16 Spotify/Apple-style: big white play circle (64),
-    // prev/next plain filled glyphs with hover circle only.
-    let side = 48.0f32;
-    let play_w = 64.0f32;
-    let play_h = 64.0f32;
-    let gap = 26.0f32;
-    let total_w = side + gap + play_w + gap + side;
-    let mut x = left + ((right - left) - total_w) / 2.0;
-    for (i, (glyph, action)) in [
+    // --- Transport: wide across the remaining area under the
+    // music bar (right column full width). No volume control.
+    let transport_rect = egui::Rect::from_min_size(
+        egui::pos2(text_x, cards_y),
+        egui::vec2(text_w, cards_h),
+    );
+    glass_card(ui.painter(), transport_rect);
+    let glyphs = [
         (icons::PREVIOUS, 0),
         (if playing { icons::PAUSE } else { icons::PLAY }, 1),
         (icons::NEXT, 2),
-    ]
-    .iter()
-    .enumerate()
-    {
-        let (w, h) = if i == 1 { (play_w, play_h) } else { (side, side) };
+    ];
+    let slot = text_w / 3.0;
+    for (i, (glyph, action)) in glyphs.iter().enumerate() {
         let rect = egui::Rect::from_min_size(
-            egui::pos2(x, transport_y + (play_h - h) / 2.0),
-            egui::vec2(w, h),
+            egui::pos2(text_x + slot * i as f32, cards_y),
+            egui::vec2(slot, cards_h),
         );
         if transport_button(ui, rect, *glyph, i == 1, accent) {
             if *action == 1 {
@@ -185,11 +251,67 @@ pub fn ui(
                 _ => MediaCmd::PlayPause,
             });
         }
-        x += w + gap;
     }
+
     if playing {
         ui.ctx().request_repaint();
     }
+    changed
+}
+
+/// Lyrics on/off button on the music page itself: quote icon
+/// in a soft pill; accent-tinted when on, dim with a diagonal
+/// slash through it when off (user request 27 Dec).
+fn lyrics_toggle(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    on: bool,
+    accent: egui::Color32,
+) -> bool {
+    let resp = theme::pointer(ui.interact(rect, ui.id().with("lyrics-toggle"), egui::Sense::click()))
+        .on_hover_text(if on { "Lyrics on" } else { "Lyrics off" });
+    let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
+    let fill = if on {
+        accent.gamma_multiply(0.22 + hover * 0.12)
+    } else {
+        theme::card().gamma_multiply(0.35 + hover * 0.65)
+    };
+    ui.painter().rect_filled(rect, 14.0, fill);
+    if on {
+        ui.painter().rect_stroke(
+            rect,
+            14.0,
+            egui::Stroke::new(1.0_f32, accent.gamma_multiply(0.55)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let color = if on { accent } else { theme::text_faint() };
+    icons::draw(ui.painter(), rect.center(), icons::LYRICS, 20.0, color);
+    if !on {
+        // Struck through: slash across the whole icon.
+        let a = egui::pos2(rect.min.x + 9.0, rect.max.y - 8.0);
+        let b = egui::pos2(rect.max.x - 9.0, rect.min.y + 8.0);
+        ui.painter().line_segment([a, b], egui::Stroke::new(2.6_f32, theme::bg()));
+        ui.painter().line_segment([a, b], egui::Stroke::new(1.6_f32, theme::text_dim()));
+    }
+    resp.clicked()
+}
+
+fn glass_card(painter: &egui::Painter, rect: egui::Rect) {
+    painter.rect_filled(rect, 16.0, theme::card());
+    // Very thin border (user 27 Dec 22:29).
+    painter.rect_stroke(
+        rect,
+        16.0,
+        egui::Stroke::new(0.5_f32, theme::border()),
+        egui::StrokeKind::Inside,
+    );
+    // Top highlight line, the glass edge from the screenshot.
+    let hi = egui::Rect::from_min_size(
+        egui::pos2(rect.min.x + 14.0, rect.min.y + 1.0),
+        egui::vec2(rect.width() - 28.0, 1.0),
+    );
+    painter.rect_filled(hi, 0.5, egui::Color32::from_white_alpha(46));
 }
 
 /// Interactive seek bar: click or drag to jump in the song.
@@ -243,34 +365,27 @@ fn seek_bar(
     let frac = preview.unwrap_or(frac_now);
 
     let active = resp.hovered() || resp.dragged();
-    let grow = ui.ctx().animate_bool(resp.id.with("grow"), active);
-    // Spotify-style (v13): thin 4px track, played portion white
-    // (accent on hover/drag, like Spotify's green), remaining
-    // white at 0.25 alpha, and a clear round thumb ALWAYS
-    // visible at the exact position — position unmistakable,
-    // nothing else drawn near the bar.
-    let bar_h = 4.0;
+    // OUR normal seek bar, unchanged (Spotify style, v13):
+    // 4px bar, white played, gray remaining, always-visible
+    // round thumb that grows on hover/drag. User 27 Dec 22:26
+    // explicitly asked for this back instead of the waveform.
+    let bar_h = if active { 6.0 } else { 4.0 };
     let bar = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), bar_h));
-    ui.painter()
-        .rect_filled(bar, bar_h / 2.0, egui::Color32::from_white_alpha(64));
+    ui.painter().rect_filled(bar, bar_h / 2.0, egui::Color32::from_white_alpha(72));
     let fill_w = bar.width() * frac;
     if fill_w > 0.5 {
         let fill = egui::Rect::from_min_size(bar.min, egui::vec2(fill_w.max(bar_h), bar_h));
-        let played = if active { accent } else { egui::Color32::WHITE };
-        ui.painter().rect_filled(fill, bar_h / 2.0, played);
+        let color = if active { accent } else { egui::Color32::from_white_alpha(240) };
+        ui.painter().rect_filled(fill, bar_h / 2.0, color);
     }
-    let thumb_r = 6.0 + grow * 1.5;
-    let cx = (rect.min.x + rect.width() * frac).clamp(rect.min.x + thumb_r, rect.max.x - thumb_r);
+    let thumb_r = if active { 8.0 } else { 6.0 };
+    let cx = (rect.min.x + rect.width() * frac)
+        .clamp(rect.min.x + thumb_r, rect.max.x - thumb_r);
     ui.painter().circle_filled(
         egui::pos2(cx, rect.center().y),
         thumb_r,
-        egui::Color32::WHITE,
+        egui::Color32::from_white_alpha(245),
     );
-}
-
-fn lerp_color(a: egui::Color32, b: egui::Color32, t: f32) -> egui::Color32 {
-    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
-    egui::Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
 }
 
 /// Smooth monotonic position (v14). The old code extrapolated
@@ -411,25 +526,20 @@ fn transport_button(
     let resp = theme::pointer(resp);
     let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
     let press = ui.ctx().animate_bool(resp.id.with("p"), resp.is_pointer_button_down_on());
-    let scale = 1.0 + hover * 0.06 - press * 0.06;
+    let scale = 1.0 + hover * 0.08 - press * 0.08;
     let center = rect.center();
-    // v16: glyphs are FILLED shapes drawn here, not stroke icons.
-    // The stroke NEXT icon showed a stray line inside on hover
-    // (user screenshot); filled triangles/bars cannot do that.
-    if primary {
-        let r = rect.width() / 2.0 * scale;
-        ui.painter().circle_filled(center + egui::vec2(0.0, 3.0), r, egui::Color32::from_black_alpha(80));
-        ui.painter().circle_filled(center, r, egui::Color32::WHITE);
-        draw_glyph(ui.painter(), center, glyph, 26.0 * scale, egui::Color32::from_rgb(10, 10, 12));
-    } else {
-        if hover > 0.01 {
-            ui.painter().circle_filled(center, rect.width() / 2.0,
-                theme::card_hover().gamma_multiply(hover));
-        }
-        let fg = if hover > 0.5 { theme::text() } else { theme::text_dim() };
-        draw_glyph(ui.painter(), center, glyph, 24.0 * scale, fg);
+    // v21: glyphs sit directly in the glass card like the
+    // screenshot; hover shows a soft circle behind the glyph.
+    if hover > 0.01 {
+        ui.painter().circle_filled(
+            center,
+            21.0,
+            theme::card_hover().gamma_multiply(hover),
+        );
     }
-    let _ = accent;
+    let size = if primary { 27.0 } else { 23.0 } * scale;
+    let color = if primary && hover > 0.5 { accent } else { theme::text() };
+    draw_glyph(ui.painter(), center, glyph, size, color);
     resp.clicked()
 }
 
