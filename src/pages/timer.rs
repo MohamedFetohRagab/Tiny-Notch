@@ -64,6 +64,16 @@ impl TimerState {
         self.countdown_running() || self.stopwatch_running()
     }
 
+    /// Timer page disabled in Settings: stop everything so no
+    /// pill text, finish peek or beep can appear (27 Dec).
+    pub fn stop_all(&mut self) {
+        self.deadline = None;
+        self.paused_left = Some(self.total);
+        self.sw_started = None;
+        self.sw_elapsed = Duration::ZERO;
+        self.laps.clear();
+    }
+
     /// Remaining countdown time, if a countdown is armed/running/paused.
     pub fn remaining(&self) -> Option<Duration> {
         if let Some(d) = self.deadline {
