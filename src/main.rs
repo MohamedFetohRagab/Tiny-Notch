@@ -7,6 +7,7 @@ mod config;
 mod fonts;
 mod icons;
 mod idle_gif;
+mod lyrics;
 mod icons_data;
 mod pages;
 mod pen_overlay;
