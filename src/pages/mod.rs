@@ -2,9 +2,9 @@ pub mod devices;
 pub mod music;
 pub mod notifications;
 pub mod pen;
+pub mod settings;
 pub mod shelf;
 pub mod shortcuts;
-pub mod settings;
 pub mod timer;
 pub mod water;
 
