@@ -1,4 +1,4 @@
-//! Tiny Notch simple icon set v7: custom minimal geometry
+//! Brim simple icon set v7: custom minimal geometry
 //! (icons_data.rs) designed to stay readable at 14-20px.
 //! v4's detailed Lucide glyphs rendered too thick/blobby at
 //! small sizes, so v7 uses few-stroke glyphs and a thin stroke.
