@@ -39,7 +39,7 @@ mod imp {
     static ERASER_SIZE_BITS: AtomicU32 = AtomicU32::new(100.0f32.to_bits());
 
     const COLORS: [(u8, u8, u8); 6] = [
-        (248, 113, 113),
+        (185, 28, 28), // muted normal red first (user 27 Dec 22:34), not bright pink-red
         (56, 189, 248),
         (74, 222, 128),
         (250, 204, 21),
