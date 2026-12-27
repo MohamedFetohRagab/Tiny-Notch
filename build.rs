@@ -107,7 +107,14 @@ fn find_windres(manifest: &Path) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    for name in ["x86_64-w64-mingw32-windres", "llvm-windres", "windres"] {
+    for name in [
+        "x86_64-w64-mingw32-windres",
+        "x86_64-w64-mingw32-windres.exe",
+        "llvm-windres",
+        "llvm-windres.exe",
+        "windres",
+        "windres.exe",
+    ] {
         if let Ok(paths) = std::env::var("PATH") {
             for dir in std::env::split_paths(&paths) {
                 let cand = dir.join(name);
