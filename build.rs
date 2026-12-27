@@ -22,6 +22,43 @@ fn main() {
         println!("cargo:rustc-env=TINY_NOTCH_EXE={}", placeholder.display());
     }
     embed_windows_icon();
+    stub_libgcc();
+}
+
+/// On windows-gnu, rustc passes `-lgcc_eh -lgcc` to the linker.
+/// llvm-mingw ships both (libgcc.a empty, libgcc_eh.a carrying
+/// the unwind symbols) under <root>/x86_64-w64-mingw32/lib,
+/// but on clean CI machines lld does not search that directory
+/// and fails with "unable to find library -lgcc". Locate the
+/// real archives next to the toolchain on PATH and add their
+/// directory to the link search path. Only if they truly are
+/// absent, fall back to empty stub archives (plus libunwind)
+/// so the flags still resolve.
+fn stub_libgcc() {
+    let target = std::env::var("TARGET").unwrap_or_default();
+    if !target.ends_with("windows-gnu") {
+        return;
+    }
+    if let Ok(paths) = std::env::var("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            for cand in [
+                dir.join("..").join("x86_64-w64-mingw32").join("lib"),
+                dir.join("..").join("lib"),
+            ] {
+                if cand.join("libgcc_eh.a").exists() && cand.join("libgcc.a").exists() {
+                    println!("cargo:rustc-link-search=native={}", cand.display());
+                    return;
+                }
+            }
+        }
+    }
+    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    // A valid empty ar archive is just the magic header.
+    for name in ["libgcc.a", "libgcc_eh.a"] {
+        let _ = std::fs::write(out_dir.join(name), b"!<arch>\n");
+    }
+    println!("cargo:rustc-link-search=native={}", out_dir.display());
+    println!("cargo:rustc-link-lib=unwind");
 }
 
 /// Embed assets/icon.ico (+ version info) into both binaries
@@ -107,7 +144,14 @@ fn find_windres(manifest: &Path) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    for name in ["x86_64-w64-mingw32-windres", "llvm-windres", "windres"] {
+    for name in [
+        "x86_64-w64-mingw32-windres",
+        "x86_64-w64-mingw32-windres.exe",
+        "llvm-windres",
+        "llvm-windres.exe",
+        "windres",
+        "windres.exe",
+    ] {
         if let Ok(paths) = std::env::var("PATH") {
             for dir in std::env::split_paths(&paths) {
                 let cand = dir.join(name);

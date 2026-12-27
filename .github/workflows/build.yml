@@ -10,49 +10,60 @@ on:
 permissions:
   contents: write
 
+env:
+  # Pinned to the exact toolchain the project is developed and
+  # verified with locally (LLVM 23.1.8).
+  LLVM_MINGW_VERSION: "20261215"
+
 jobs:
   build-windows:
-    runs-on: windows-latest
+    # Cross-compile from Linux with llvm-mingw, mirroring the local
+    # verified build exactly. Building on windows-latest failed with
+    # both the MSVC target and the windows-gnu target, so CI does
+    # not use a Windows runner at all.
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - name: Install Rust (stable, MSVC)
+      - name: Install Rust (stable, windows-gnu target)
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
 
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
+      # No cargo cache: a cache keyed only by target was shared
+      # between the old windows-latest runs and these ubuntu-latest
+      # runs, restoring incompatible target artifacts and failing
+      # the build. A clean build is a few minutes; reliability wins.
 
-      # windres embeds assets/icon.ico + version info into the
-      # exes (build.rs). MSVC runners do not ship it, so install
-      # llvm-mingw and put it on PATH. Without it the build
-      # still succeeds, just without the embedded icon.
-      - name: Install llvm-mingw (windres)
-        shell: pwsh
+      # llvm-mingw provides the linker (x86_64-w64-mingw32-clang,
+      # named in .cargo/config.toml), the archiver, and windres,
+      # which build.rs uses to embed assets/icon.ico + version info
+      # into the exes. This is the Linux cross-compiler package.
+      - name: Install llvm-mingw
         run: |
-          $url = "https://github.com/mstorsjo/llvm-mingw/releases/download/20240619/llvm-mingw-20240619-ucrt-x86_64.zip"
-          Invoke-WebRequest $url -OutFile llvm-mingw.zip
-          Expand-Archive llvm-mingw.zip -DestinationPath C:\llvm-mingw
-          $bin = (Get-ChildItem C:\llvm-mingw -Directory | Select-Object -First 1).FullName + "\bin"
-          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          "$bin\llvm-windres.exe" --version
+          url="https://github.com/mstorsjo/llvm-mingw/releases/download/${LLVM_MINGW_VERSION}/llvm-mingw-${LLVM_MINGW_VERSION}-ucrt-ubuntu-22.04-x86_64.tar.xz"
+          curl -fL "$url" -o "$RUNNER_TEMP/llvm-mingw.tar.xz"
+          mkdir -p "$RUNNER_TEMP/llvm-mingw"
+          tar -xJf "$RUNNER_TEMP/llvm-mingw.tar.xz" -C "$RUNNER_TEMP/llvm-mingw" --strip-components=1
+          echo "$RUNNER_TEMP/llvm-mingw/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/llvm-mingw/bin/x86_64-w64-mingw32-clang" --version
+          "$RUNNER_TEMP/llvm-mingw/bin/x86_64-w64-mingw32-windres" --version
 
       - name: Build app (release)
-        run: cargo build --release --bin tiny-notch
+        run: cargo build --release --locked --target x86_64-pc-windows-gnu --bin tiny-notch
 
       - name: Build installer (app embedded)
-        shell: pwsh
-        run: |
-          $env:TINY_NOTCH_EXE = "$PWD\target\release\tiny-notch.exe"
-          cargo build --release --bin tiny-notch-setup
+        env:
+          TINY_NOTCH_EXE: ${{ github.workspace }}/target/x86_64-pc-windows-gnu/release/tiny-notch.exe
+        run: cargo build --release --locked --target x86_64-pc-windows-gnu --bin tiny-notch-setup
 
       - name: Package zip
-        shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force dist | Out-Null
-          Copy-Item target\release\tiny-notch.exe dist\
-          Copy-Item target\release\tiny-notch-setup.exe dist\
-          Copy-Item README.md dist\
-          Compress-Archive -Path dist\* -DestinationPath tiny-notch-windows.zip
+          mkdir -p dist
+          cp target/x86_64-pc-windows-gnu/release/tiny-notch.exe dist/
+          cp target/x86_64-pc-windows-gnu/release/tiny-notch-setup.exe dist/
+          cp README.md dist/
+          cd dist && zip -r ../tiny-notch-windows.zip .
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

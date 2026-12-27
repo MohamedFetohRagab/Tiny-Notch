@@ -10,6 +10,10 @@
   devices, drawing, files, shortcuts, a timer, and more.
 </p>
 
+<p align="center">
+  <strong>⬇️ <a href="https://github.com/MohamedFetohRagab/Tiny-Notch/releases/latest/download/tiny-notch-windows.zip">Download Tiny Notch for Windows</a></strong>
+</p>
+
 ## Screenshots
 
 <!-- Real screenshots from Windows live in docs/screenshots/. -->
