@@ -4,7 +4,7 @@
 
 <h1 align="center">Brim</h1>
 
-<p align="center">Everything at the top edge. (Formerly Tiny Notch.)</p>
+<p align="center"><strong>Everything at the top edge.</strong></p>
 
 <p align="center">
   A customizable Windows notch, built from scratch in Rust.<br>
@@ -15,6 +15,12 @@
 <p align="center">
   <strong>⬇️ <a href="https://github.com/MohamedFetohRagab/Tiny-Notch/releases/latest/download/tiny-notch-windows.zip">Download Brim for Windows</a></strong>
 </p>
+
+> **Note on file names:** Brim is the product name. For upgrade and
+> settings compatibility, the current release still ships as
+> `tiny-notch-windows.zip` containing `tiny-notch-setup.exe` and
+> `tiny-notch.exe`, and installs under the existing `TinyNotch`
+> folders. Those are technical names only — the app itself is Brim.
 
 ## Screenshots
 
@@ -89,7 +95,8 @@ low memory use as the top priority.
 
 ## Install
 
-Run **tiny-notch-setup.exe** and click **Install**.
+Download Brim above, unzip it, run **tiny-notch-setup.exe**
+(the Brim installer), and click **Install**.
 
 - Installs to `%LOCALAPPDATA%\Programs\TinyNotch` — no admin rights
 - Start Menu shortcut, and an entry in Windows Settings > Apps
@@ -100,7 +107,8 @@ Run **tiny-notch-setup.exe** and click **Install**.
 > The exe is not code-signed, so SmartScreen may warn on first run:
 > **More info > Run anyway**.
 
-Prefer portable? Just run **tiny-notch.exe** directly, no install.
+Prefer portable? Just run **tiny-notch.exe** (Brim itself) directly,
+no install.
 
 ## Uninstall
 
@@ -118,7 +126,7 @@ shortcut, settings, and registry entries.
   peek duration, auto-hide, and start-with-Windows.
 
 Settings are stored in `%APPDATA%\TinyNotch\tiny-notch.json`
-(settings from the old Tony Notch name are migrated automatically).
+(settings from earlier names are migrated automatically).
 
 ## Privacy
 
@@ -151,7 +159,8 @@ You need a Rust toolchain and, for the embedded exe icon,
 cargo build --release
 ```
 
-This produces `target\release\tiny-notch.exe`. To build the
+This produces `target\release\tiny-notch.exe` (the Brim binary;
+the crate/binary name is kept for compatibility). To build the
 installer with the app embedded in it, point `TINY_NOTCH_EXE` at
 the app exe first:
 
