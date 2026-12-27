@@ -67,7 +67,9 @@ pub struct Config {
     pub show_lyrics: bool,
 }
 
-fn default_true() -> bool { true }
+fn default_true() -> bool {
+    true
+}
 
 impl Default for Config {
     fn default() -> Self {
@@ -144,7 +146,11 @@ fn legacy_config_paths() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Ok(appdata) = std::env::var("APPDATA") {
         if !appdata.is_empty() {
-            v.push(PathBuf::from(&appdata).join("TonyNotch").join("tony-notch.json"));
+            v.push(
+                PathBuf::from(&appdata)
+                    .join("TonyNotch")
+                    .join("tony-notch.json"),
+            );
         }
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -158,6 +164,18 @@ fn legacy_config_paths() -> Vec<PathBuf> {
 
 impl Config {
     pub fn load() -> Self {
+        // Corrupt-config preservation (audit R-1): if the file
+        // exists but does not parse, move it aside as
+        // tiny-notch.json.bad instead of silently defaulting
+        // over it — the user's settings stay recoverable and
+        // the failure is visible in the log.
+        if let Ok(raw) = std::fs::read_to_string(config_path()) {
+            if serde_json::from_str::<Self>(&raw).is_err() {
+                let bad = config_path().with_extension("json.bad");
+                crate::log::warn("config file did not parse; preserved as tiny-notch.json.bad");
+                let _ = std::fs::rename(config_path(), &bad);
+            }
+        }
         let mut cfg: Self = std::fs::read_to_string(config_path())
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
@@ -193,9 +211,7 @@ impl Config {
         }
         // v15 revision: pages felt cramped at the old 420x244
         // default; untouched defaults grow to the roomier size.
-        if (cfg.expanded_width - 420.0).abs() < 0.5
-            && (cfg.expanded_height - 244.0).abs() < 0.5
-        {
+        if (cfg.expanded_width - 420.0).abs() < 0.5 && (cfg.expanded_height - 244.0).abs() < 0.5 {
             cfg.expanded_width = crate::theme::EXPANDED_W;
             cfg.expanded_height = crate::theme::EXPANDED_H;
         }
@@ -212,14 +228,34 @@ impl Config {
         self.timer_minutes = self.timer_minutes.clamp(1, 480);
         self.pomodoro_preset = self.pomodoro_preset.min(1);
     }
+    /// Atomic save (audit R-1): serialize, write to a temp
+    /// file in the same directory, flush, then rename over the
+    /// real file. A crash/shutdown mid-write can no longer
+    /// truncate tiny-notch.json and wipe every setting; the
+    /// last valid config stays until the new one is complete.
+    /// Failures are logged, never silently discarded.
     pub fn save(&self) {
+        if let Err(e) = self.save_inner() {
+            crate::log::error(&format!("config save failed: {e}"));
+        }
+    }
+    fn save_inner(&self) -> std::io::Result<()> {
         let path = config_path();
         if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            std::fs::create_dir_all(dir)?;
         }
-        if let Ok(s) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, s);
+        let text = serde_json::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let tmp = path.with_extension("json.tmp");
+        {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
         }
+        // rename is atomic on the same volume (Windows
+        // MoveFileEx with REPLACE_EXISTING via std).
+        std::fs::rename(&tmp, &path)
     }
 }
 
@@ -232,6 +268,16 @@ mod tests {
         assert!(!cfg.auto_hide);
         assert!(!cfg.auto_hide_explicit);
         assert!(cfg.show_notifications);
+    }
+    #[test]
+    fn config_roundtrip_preserves_fields() {
+        let mut cfg = Config::default();
+        cfg.style = "glass".to_string();
+        cfg.show_lyrics = false;
+        let text = serde_json::to_string_pretty(&cfg).unwrap();
+        let back: Config = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.style, "glass");
+        assert!(!back.show_lyrics);
     }
     #[test]
     fn old_config_without_explicit_flag_parses() {
