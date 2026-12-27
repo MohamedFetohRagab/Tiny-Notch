@@ -116,10 +116,13 @@ Settings are stored in `%APPDATA%\TinyNotch\tiny-notch.json`
 
 ## Privacy
 
-Tiny Notch is fully local. It reads Windows notifications, media
-sessions, and Bluetooth device state on your own machine, and
-nothing leaves your computer: no accounts, no analytics, no
-network calls.
+Tiny Notch is local-first. It reads Windows notifications, media
+sessions, and Bluetooth device state on your own machine: no
+accounts, no analytics. The one exception is lyrics: with
+the lyrics toggle on the music page (or Settings > Music > Show lyrics) on (default), the current song's
+title, artist, album and length are sent to LRCLIB
+(lrclib.net) to fetch synced lyrics. Turn it off and Tiny Notch
+makes no network calls at all.
 
 ## Performance
 
@@ -170,6 +173,10 @@ artifact; pushing a `v*` tag publishes it as a GitHub Release.
   look, spring animation feel, and page layout approach. No Notchi
   code or assets are used; everything here is an original
   implementation.
+- Music page layout and Glass look inspired by
+  [wyspa / Ripple Island](https://github.com/DrQwerciaks/wyspa)
+  (MIT); lyrics come from [LRCLIB](https://lrclib.net). No wyspa
+  code or assets are used.
 - Built with [egui/eframe](https://github.com/emilk/egui) and the
   official [windows](https://github.com/microsoft/windows-rs) crate.
 
