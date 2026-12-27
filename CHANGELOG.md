@@ -3,6 +3,28 @@
 All notable changes to Tiny Notch. Versions were built and tested
 iteratively on a real Windows machine.
 
+## 1.2.0
+
+- File logger at `%APPDATA%\TinyNotch\log.txt` (256 KiB
+  rotation, panic hook, no sensitive content): startup,
+  config failures, worker/registry/tray failures are now
+  recorded instead of silently discarded.
+- Config save is atomic (temp file + rename) with failures
+  logged; a corrupt config is preserved as
+  `tiny-notch.json.bad` instead of being silently reset.
+- Removed the last production `unwrap()` (notification
+  listener) that could abort the whole app.
+- CI gates: `cargo fmt --check`, clippy on the Windows
+  target, and a non-system-DLL import check on both exes
+  (the gate that would have caught libunwind.dll).
+- UI polish: one design-token scale (spacing 4/8/12, radii,
+  border widths, type sizes, shared danger/warning colors)
+  across pages; Glass/Acrylic palettes refined (softer
+  borders, coherent card alphas, brighter rim highlight on
+  the pill); cards get a subtle shadow; one hover/toggle
+  animation speed everywhere. No new features, no layout
+  changes beyond consistency.
+
 ## 1.1.0
 
 - Music page redesigned after the wyspa/Ripple Island design:
