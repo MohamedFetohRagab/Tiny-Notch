@@ -1,4 +1,4 @@
-//! Tiny Notch simple icon set v7: custom minimal geometry drawn
+//! Brim simple icon set v7: custom minimal geometry drawn
 //! for this app (no third-party icon set, no license burden),
 //! designed to stay readable at 14-20px: few strokes, generous
 //! counters, no fine detail. 24x24 grid, embedded as polylines,
