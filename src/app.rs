@@ -148,7 +148,8 @@ where
 
 impl NotchApp {
     pub fn new(ctx: egui::Context) -> Self {
-        let cfg = Config::load();
+        let mut cfg = Config::load();
+        cfg.start_with_windows = win::start_with_windows_enabled();
         let (media_tx, media_rx) = channel();
         let (media_cmd, media_cmd_rx) = channel();
         win::spawn_media(media_tx, media_cmd_rx);
@@ -438,6 +439,11 @@ impl NotchApp {
                     } else {
                         (first.title.clone(), first.body.clone())
                     };
+                    let (title, body) = if self.cfg.private_notifications {
+                        ("New notification".to_string(), String::new())
+                    } else {
+                        (title, body)
+                    };
                     self.set_peek(
                         Peek::Notification {
                             app: first.app.clone(),
@@ -521,6 +527,14 @@ impl NotchApp {
         }
         while let Ok(cmd) = self.tray_rx.try_recv() {
             match cmd {
+                TrayCmd::Open => {
+                    self.hidden = false;
+                    self.revealed = true;
+                    self.manual_retract = false;
+                    self.last_activity = Instant::now();
+                    self.force_open_until = Some(Instant::now() + Duration::from_secs(6));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                }
                 TrayCmd::OpenSettings => {
                     self.hidden = false;
                     self.revealed = true;
@@ -723,6 +737,10 @@ impl eframe::App for NotchApp {
             }
         }
         self.drain_channels(ctx);
+        if self.cfg.show_shelf && ctx.input(|i| !i.raw.hovered_files.is_empty()) {
+            self.page = Page::Shelf;
+            self.force_open_until = Some(Instant::now() + Duration::from_secs(2));
+        }
         // Disabled-page work gates (audit R-4): mirror config
         // into the system poller (volume/battery), and free
         // textures whose page is off. Re-enabling re-decodes
@@ -845,7 +863,7 @@ impl eframe::App for NotchApp {
         if self.mascot_tex.is_none() {
             self.mascot_tex = decode_texture(
                 ctx,
-                include_bytes!("../assets/tony.png"),
+                include_bytes!("../assets/mascot.png"),
                 "tiny-mascot",
                 128,
             );
@@ -1133,7 +1151,7 @@ impl eframe::App for NotchApp {
                             egui::vec2(target_w - 36.0, target_h - 16.0),
                         )
                     } else {
-                        rect.shrink2(egui::vec2(theme::PAD, 12.0))
+                        rect.shrink2(egui::vec2(theme::PAD, 16.0))
                             .translate(egui::vec2(0.0, drop))
                     };
                     let mut child = ui.new_child(
