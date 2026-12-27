@@ -34,9 +34,7 @@ pub fn ui(
 ) -> bool {
     // Returns true when the lyrics toggle changed (caller saves).
     let mut changed = false;
-    if !media.has_session
-        || (media.title.is_empty() && media.artist.is_empty() && !media.playing)
-    {
+    if !media.has_session || (media.title.is_empty() && media.artist.is_empty() && !media.playing) {
         theme::empty_state(
             ui,
             icons::MUSIC,
@@ -63,7 +61,10 @@ pub fn ui(
                 let y1 = area.min.y + area.height() * (t + 1.0 / bands as f32);
                 let alpha = 0.48 * (1.0 - t * 0.65);
                 ui.painter().rect_filled(
-                    egui::Rect::from_min_max(egui::pos2(left - 10.0, y0), egui::pos2(right + 10.0, y1 + 1.0)),
+                    egui::Rect::from_min_max(
+                        egui::pos2(left - 10.0, y0),
+                        egui::pos2(right + 10.0, y1 + 1.0),
+                    ),
                     0.0,
                     tint.gamma_multiply(alpha),
                 );
@@ -78,7 +79,9 @@ pub fn ui(
     // left column width from the approved preview so the
     // right column keeps its room.
     let cards_h = 52.0;
-    let art_side = (area.height() * 0.86).min(area.width() * 0.42).min(area.height());
+    let art_side = (area.height() * 0.86)
+        .min(area.width() * 0.42)
+        .min(area.height());
     let art_w = art_side;
     let art_h = art_side;
     let art_rect = egui::Rect::from_center_size(
@@ -113,52 +116,62 @@ pub fn ui(
                 .uv(uv)
                 .maintain_aspect_ratio(false)
                 .fit_to_exact_size(egui::vec2(art_w, art_h))
-                .corner_radius(16.0),
+                .corner_radius(theme::RADIUS_CARD - 2.0),
         );
     } else {
-        ui.painter().rect_filled(art_rect, 16.0, theme::card_hover());
+        ui.painter()
+            .rect_filled(art_rect, 16.0, theme::card_hover());
         icons::draw(ui.painter(), art_rect.center(), icons::MUSIC, 40.0, accent);
     }
     ui.painter().rect_stroke(
         art_rect,
         16.0,
-        egui::Stroke::new(1.0_f32, theme::border()),
+        egui::Stroke::new(theme::BORDER_W, theme::border()),
         egui::StrokeKind::Inside,
     );
 
     let text_x = left + art_w + 16.0;
     let text_w = (right - text_x).max(90.0);
-    let title = if media.title.is_empty() { "Unknown title" } else { &media.title };
+    let title = if media.title.is_empty() {
+        "Unknown title"
+    } else {
+        &media.title
+    };
     let live_pos = live_position(ui, media, playing);
 
     // Title / artist / lyrics start exactly at the art box's
     // top edge (aligned block, user 27 Dec 22:39).
     let mut y = block_top;
-    let line = |ui: &mut egui::Ui, y: f32, text: &str, size: f32, strong: bool, color: egui::Color32| {
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(egui::Rect::from_min_size(egui::pos2(text_x, y), egui::vec2(text_w, size + 6.0)))
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        let mut rt = egui::RichText::new(crate::arabic::shape(&theme::preview_line(text)))
-            .size(size)
-            .color(color);
-        if strong {
-            rt = rt.strong();
-        }
-        theme::one_line(&mut child, rt, text_w);
-    };
+    let line =
+        |ui: &mut egui::Ui, y: f32, text: &str, size: f32, strong: bool, color: egui::Color32| {
+            let mut child = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(egui::Rect::from_min_size(
+                        egui::pos2(text_x, y),
+                        egui::vec2(text_w, size + 6.0),
+                    ))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            let mut rt = egui::RichText::new(crate::arabic::shape(&theme::preview_line(text)))
+                .size(size)
+                .color(color);
+            if strong {
+                rt = rt.strong();
+            }
+            theme::one_line(&mut child, rt, text_w);
+        };
     // Title row: song title, lyrics toggle beside it in the
     // same flow at the right end (user 27 Dec 22:26).
-    let toggle_rect = egui::Rect::from_min_size(
-        egui::pos2(right - 40.0, y),
-        egui::vec2(40.0, 34.0),
-    );
+    let toggle_rect =
+        egui::Rect::from_min_size(egui::pos2(right - 40.0, y), egui::vec2(40.0, 34.0));
     {
         let title_w = (text_w - 48.0).max(60.0);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
-                .max_rect(egui::Rect::from_min_size(egui::pos2(text_x, y), egui::vec2(title_w, 23.0)))
+                .max_rect(egui::Rect::from_min_size(
+                    egui::pos2(text_x, y),
+                    egui::vec2(title_w, 23.0),
+                ))
                 .layout(egui::Layout::top_down(egui::Align::Min)),
         );
         theme::one_line(
@@ -199,10 +212,8 @@ pub fn ui(
 
     // Normal seek bar + times, pinned above transport.
     if media.duration_secs > 1.0 {
-        let seek_rect = egui::Rect::from_min_size(
-            egui::pos2(text_x, cards_y - 40.0),
-            egui::vec2(text_w, 18.0),
-        );
+        let seek_rect =
+            egui::Rect::from_min_size(egui::pos2(text_x, cards_y - 40.0), egui::vec2(text_w, 18.0));
         seek_bar(ui, seek_rect, media, live_pos, cmd, accent);
         let times_y = cards_y - 16.0;
         let font = egui::FontId::proportional(11.0);
@@ -225,10 +236,8 @@ pub fn ui(
 
     // --- Transport: wide across the remaining area under the
     // music bar (right column full width). No volume control.
-    let transport_rect = egui::Rect::from_min_size(
-        egui::pos2(text_x, cards_y),
-        egui::vec2(text_w, cards_h),
-    );
+    let transport_rect =
+        egui::Rect::from_min_size(egui::pos2(text_x, cards_y), egui::vec2(text_w, cards_h));
     glass_card(ui.painter(), transport_rect);
     let glyphs = [
         (icons::PREVIOUS, 0),
@@ -262,14 +271,10 @@ pub fn ui(
 /// Lyrics on/off button on the music page itself: quote icon
 /// in a soft pill; accent-tinted when on, dim with a diagonal
 /// slash through it when off (user request 27 Dec).
-fn lyrics_toggle(
-    ui: &mut egui::Ui,
-    rect: egui::Rect,
-    on: bool,
-    accent: egui::Color32,
-) -> bool {
-    let resp = theme::pointer(ui.interact(rect, ui.id().with("lyrics-toggle"), egui::Sense::click()))
-        .on_hover_text(if on { "Lyrics on" } else { "Lyrics off" });
+fn lyrics_toggle(ui: &mut egui::Ui, rect: egui::Rect, on: bool, accent: egui::Color32) -> bool {
+    let resp =
+        theme::pointer(ui.interact(rect, ui.id().with("lyrics-toggle"), egui::Sense::click()))
+            .on_hover_text(if on { "Lyrics on" } else { "Lyrics off" });
     let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
     let fill = if on {
         accent.gamma_multiply(0.22 + hover * 0.12)
@@ -291,8 +296,10 @@ fn lyrics_toggle(
         // Struck through: slash across the whole icon.
         let a = egui::pos2(rect.min.x + 9.0, rect.max.y - 8.0);
         let b = egui::pos2(rect.max.x - 9.0, rect.min.y + 8.0);
-        ui.painter().line_segment([a, b], egui::Stroke::new(2.6_f32, theme::bg()));
-        ui.painter().line_segment([a, b], egui::Stroke::new(1.6_f32, theme::text_dim()));
+        ui.painter()
+            .line_segment([a, b], egui::Stroke::new(2.6_f32, theme::bg()));
+        ui.painter()
+            .line_segment([a, b], egui::Stroke::new(1.6_f32, theme::text_dim()));
     }
     resp.clicked()
 }
@@ -303,7 +310,7 @@ fn glass_card(painter: &egui::Painter, rect: egui::Rect) {
     painter.rect_stroke(
         rect,
         16.0,
-        egui::Stroke::new(0.5_f32, theme::border()),
+        egui::Stroke::new(theme::BORDER_W_THIN, theme::border()),
         egui::StrokeKind::Inside,
     );
     // Top highlight line, the glass edge from the screenshot.
@@ -328,7 +335,11 @@ fn seek_bar(
     cmd: &Sender<MediaCmd>,
     accent: egui::Color32,
 ) {
-    let resp = ui.interact(rect, ui.id().with("seek-bar"), egui::Sense::click_and_drag());
+    let resp = ui.interact(
+        rect,
+        ui.id().with("seek-bar"),
+        egui::Sense::click_and_drag(),
+    );
     let resp = theme::pointer(resp);
     let preview_id = ui.id().with("seek-preview");
     let sent_id = ui.id().with("seek-last-sent");
@@ -371,16 +382,20 @@ fn seek_bar(
     // explicitly asked for this back instead of the waveform.
     let bar_h = if active { 6.0 } else { 4.0 };
     let bar = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), bar_h));
-    ui.painter().rect_filled(bar, bar_h / 2.0, egui::Color32::from_white_alpha(72));
+    ui.painter()
+        .rect_filled(bar, bar_h / 2.0, egui::Color32::from_white_alpha(72));
     let fill_w = bar.width() * frac;
     if fill_w > 0.5 {
         let fill = egui::Rect::from_min_size(bar.min, egui::vec2(fill_w.max(bar_h), bar_h));
-        let color = if active { accent } else { egui::Color32::from_white_alpha(240) };
+        let color = if active {
+            accent
+        } else {
+            egui::Color32::from_white_alpha(240)
+        };
         ui.painter().rect_filled(fill, bar_h / 2.0, color);
     }
     let thumb_r = if active { 8.0 } else { 6.0 };
-    let cx = (rect.min.x + rect.width() * frac)
-        .clamp(rect.min.x + thumb_r, rect.max.x - thumb_r);
+    let cx = (rect.min.x + rect.width() * frac).clamp(rect.min.x + thumb_r, rect.max.x - thumb_r);
     ui.painter().circle_filled(
         egui::pos2(cx, rect.center().y),
         thumb_r,
@@ -408,7 +423,10 @@ struct PosAnchor {
 }
 
 fn anchor_key(media: &MediaState) -> String {
-    format!("{}|{}|{:.0}", media.title, media.artist, media.duration_secs)
+    format!(
+        "{}|{}|{:.0}",
+        media.title, media.artist, media.duration_secs
+    )
 }
 
 fn set_anchor(ui: &egui::Ui, media: &MediaState, pos: f64) {
@@ -522,45 +540,95 @@ fn transport_button(
     primary: bool,
     accent: egui::Color32,
 ) -> bool {
-    let resp = ui.interact(rect, ui.id().with(("transport", rect.min.x as i32)), egui::Sense::click());
+    let resp = ui.interact(
+        rect,
+        ui.id().with(("transport", rect.min.x as i32)),
+        egui::Sense::click(),
+    );
     let resp = theme::pointer(resp);
     let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-    let press = ui.ctx().animate_bool(resp.id.with("p"), resp.is_pointer_button_down_on());
+    let press = ui
+        .ctx()
+        .animate_bool(resp.id.with("p"), resp.is_pointer_button_down_on());
     let scale = 1.0 + hover * 0.08 - press * 0.08;
     let center = rect.center();
     // v21: glyphs sit directly in the glass card like the
     // screenshot; hover shows a soft circle behind the glyph.
     if hover > 0.01 {
-        ui.painter().circle_filled(
-            center,
-            21.0,
-            theme::card_hover().gamma_multiply(hover),
-        );
+        ui.painter()
+            .circle_filled(center, 21.0, theme::card_hover().gamma_multiply(hover));
     }
     let size = if primary { 27.0 } else { 23.0 } * scale;
-    let color = if primary && hover > 0.5 { accent } else { theme::text() };
+    let color = if primary && hover > 0.5 {
+        accent
+    } else {
+        theme::text()
+    };
     draw_glyph(ui.painter(), center, glyph, size, color);
     resp.clicked()
 }
 
 /// Filled transport glyphs (Spotify/Apple style).
-fn draw_glyph(painter: &egui::Painter, c: egui::Pos2, glyph: crate::icons::Icon, size: f32, color: egui::Color32) {
+fn draw_glyph(
+    painter: &egui::Painter,
+    c: egui::Pos2,
+    glyph: crate::icons::Icon,
+    size: f32,
+    color: egui::Color32,
+) {
     let h = size / 2.0;
     let tri = |pts: [egui::Pos2; 3]| {
-        painter.add(egui::Shape::convex_polygon(pts.to_vec(), color, egui::Stroke::NONE));
+        painter.add(egui::Shape::convex_polygon(
+            pts.to_vec(),
+            color,
+            egui::Stroke::NONE,
+        ));
     };
     if glyph == icons::PLAY {
-        tri([egui::pos2(c.x - h * 0.62, c.y - h), egui::pos2(c.x + h * 0.95, c.y), egui::pos2(c.x - h * 0.62, c.y + h)]);
+        tri([
+            egui::pos2(c.x - h * 0.62, c.y - h),
+            egui::pos2(c.x + h * 0.95, c.y),
+            egui::pos2(c.x - h * 0.62, c.y + h),
+        ]);
     } else if glyph == icons::PAUSE {
         for dx in [-h * 0.62, h * 0.18] {
-            painter.rect_filled(egui::Rect::from_min_size(egui::pos2(c.x + dx, c.y - h), egui::vec2(h * 0.44, size)), 2.0, color);
+            painter.rect_filled(
+                egui::Rect::from_min_size(
+                    egui::pos2(c.x + dx, c.y - h),
+                    egui::vec2(h * 0.44, size),
+                ),
+                2.0,
+                color,
+            );
         }
     } else if glyph == icons::NEXT {
-        tri([egui::pos2(c.x - h * 0.85, c.y - h), egui::pos2(c.x + h * 0.55, c.y), egui::pos2(c.x - h * 0.85, c.y + h)]);
-        painter.rect_filled(egui::Rect::from_min_size(egui::pos2(c.x + h * 0.62, c.y - h), egui::vec2(h * 0.34, size)), 1.5, color);
+        tri([
+            egui::pos2(c.x - h * 0.85, c.y - h),
+            egui::pos2(c.x + h * 0.55, c.y),
+            egui::pos2(c.x - h * 0.85, c.y + h),
+        ]);
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(c.x + h * 0.62, c.y - h),
+                egui::vec2(h * 0.34, size),
+            ),
+            1.5,
+            color,
+        );
     } else if glyph == icons::PREVIOUS {
-        tri([egui::pos2(c.x + h * 0.85, c.y - h), egui::pos2(c.x - h * 0.55, c.y), egui::pos2(c.x + h * 0.85, c.y + h)]);
-        painter.rect_filled(egui::Rect::from_min_size(egui::pos2(c.x - h * 0.96, c.y - h), egui::vec2(h * 0.34, size)), 1.5, color);
+        tri([
+            egui::pos2(c.x + h * 0.85, c.y - h),
+            egui::pos2(c.x - h * 0.55, c.y),
+            egui::pos2(c.x + h * 0.85, c.y + h),
+        ]);
+        painter.rect_filled(
+            egui::Rect::from_min_size(
+                egui::pos2(c.x - h * 0.96, c.y - h),
+                egui::vec2(h * 0.34, size),
+            ),
+            1.5,
+            color,
+        );
     }
 }
 
@@ -595,10 +663,7 @@ fn background_beats(
         for seg in 0..segs {
             let y1 = area.max.y - h * (seg as f32 + 1.0) / segs as f32;
             let y0 = area.max.y - h * seg as f32 / segs as f32;
-            let bar = egui::Rect::from_min_max(
-                egui::pos2(x, y1),
-                egui::pos2(x + bar_w, y0),
-            );
+            let bar = egui::Rect::from_min_max(egui::pos2(x, y1), egui::pos2(x + bar_w, y0));
             let base = if playing { 0.05 + wave * 0.07 } else { 0.04 };
             let alpha = base * (1.0 - 0.55 * seg as f32 / segs as f32); // strongest at bottom
             let radius = if seg == segs - 1 { bar_w / 2.0 } else { 0.0 };
