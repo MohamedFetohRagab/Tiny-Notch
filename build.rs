@@ -8,16 +8,18 @@ fn main() {
     // Accept the pre-rename env name too.
     if std::env::var_os("TINY_NOTCH_EXE").is_none() {
         if let Some(old) = std::env::var_os("TONY_NOTCH_EXE") {
-            println!("cargo:rustc-env=TINY_NOTCH_EXE={}", PathBuf::from(old).display());
+            println!(
+                "cargo:rustc-env=TINY_NOTCH_EXE={}",
+                PathBuf::from(old).display()
+            );
         }
     }
-    if std::env::var_os("TINY_NOTCH_EXE").is_none()
-        && std::env::var_os("TONY_NOTCH_EXE").is_none()
+    if std::env::var_os("TINY_NOTCH_EXE").is_none() && std::env::var_os("TONY_NOTCH_EXE").is_none()
     {
         // Placeholder so `cargo check` works before the app is built;
         // the real build sets TINY_NOTCH_EXE to the release exe.
-        let placeholder = Path::new(&std::env::var("OUT_DIR").unwrap())
-            .join("tiny-notch-placeholder.bin");
+        let placeholder =
+            Path::new(&std::env::var("OUT_DIR").unwrap()).join("tiny-notch-placeholder.bin");
         let _ = std::fs::write(&placeholder, b"");
         println!("cargo:rustc-env=TINY_NOTCH_EXE={}", placeholder.display());
     }
