@@ -25,6 +25,22 @@ pub fn clock_parts(format: &str) -> String {
     format_hm(t.wHour, t.wMinute, twelve)
 }
 
+pub fn start_with_windows_enabled() -> bool {
+    use windows::Win32::System::Registry::*;
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run"),
+            w!("TinyNotch"),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            None,
+        )
+        .is_ok()
+    }
+}
+
 pub fn set_start_with_windows(enable: bool) {
     use windows::Win32::System::Registry::*;
     unsafe {
@@ -36,8 +52,7 @@ pub fn set_start_with_windows(enable: bool) {
         let name = w!("TinyNotch");
         if enable {
             if let Ok(exe) = std::env::current_exe() {
-                let v: Vec<u16> = exe
-                    .to_string_lossy()
+                let v: Vec<u16> = format!("\"{}\"", exe.display())
                     .encode_utf16()
                     .chain(std::iter::once(0))
                     .collect();
