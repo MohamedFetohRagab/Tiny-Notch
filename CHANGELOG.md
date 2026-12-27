@@ -3,6 +3,30 @@
 All notable changes to Tiny Notch. Versions were built and tested
 iteratively on a real Windows machine.
 
+## 1.1.0
+
+- Music page redesigned after the wyspa/Ripple Island design:
+  square album art centered vertically, thin transport border, title with the synced-lyrics
+  toggle beside it (LRCLIB, also in Settings > Music, struck
+  through when off), one small artist line (no album), small-font lyrics area only while enabled, rounded art clipped overflow-hidden, the normal
+  Spotify-style seek bar, transport wide under the bar.
+  The right column aligns exactly with the square art box:
+  title at its top edge, transport at its bottom edge.
+  No volume control. Beats still run across the background.
+- Disabled pages are fully gone: turning a page off in
+  Settings also stops its peeks/reminders (notification
+  peek and bell count, water reminder, timer finish peek
+  and sound, volume and battery HUDs).
+- Glass style reworked: warm translucent tint that follows
+  the album colour (gradient), bright rim, soft cards.
+- Local players (Anghami desktop and similar): sessions are
+  now ranked (playing, then metadata, then timeline) with no
+  per-app dedupe, and display/commands use the same session,
+  so a stale browser session no longer hides a local player.
+- Keyboard language HUD: no more "0000" flash on switch and
+  no false switch when the notch itself takes foreground;
+  faster polling so the HUD feels instant.
+
 ## 0.20.0
 
 - Professional installer wizard: Welcome (what Tiny Notch is
