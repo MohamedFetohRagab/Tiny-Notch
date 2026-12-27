@@ -95,35 +95,6 @@ pub fn spawn_media(tx: Sender<MediaState>, rx: Receiver<MediaCmd>) {
             Ok(m) => m,
             Err(_) => return,
         };
-        let snapshot = |manager: &GlobalSystemMediaTransportControlsSessionManager| {
-            let mut title = String::new();
-            let mut pos = 0.0f64;
-            if let Some(s) = ordered_sessions(manager).into_iter().next() {
-                if let Ok(props) = s.TryGetMediaPropertiesAsync().and_then(|o| o.get()) {
-                    title = props.Title().map(|v| v.to_string()).unwrap_or_default();
-                }
-                if let Ok(tl) = s.GetTimelineProperties() {
-                    let p = tl
-                        .Position()
-                        .map(|v| v.Duration as f64 / 1e7)
-                        .unwrap_or(0.0);
-                    let st = tl
-                        .StartTime()
-                        .map(|v| v.Duration as f64 / 1e7)
-                        .unwrap_or(0.0);
-                    pos = p - st;
-                }
-            }
-            (title, pos)
-        };
-        let changed = |before: &(String, f64), after: &(String, f64)| {
-            after.0 != before.0 || after.1 < before.1 - 1.0 || after.1 > before.1 + 2.5
-        };
-        // v20: generation-token art tracker with a refetch
-        // schedule (see state::ArtTracker). The old code
-        // fetched art once at the first poll seeing the new
-        // title — exactly when Chromium browsers still serve
-        // the previous track's thumbnail — and never again.
         let mut art = ArtTracker::default();
         let mut last_thumb: Option<Vec<u8>> = None;
         let clock = std::time::Instant::now();
@@ -137,40 +108,17 @@ pub fn spawn_media(tx: Sender<MediaState>, rx: Receiver<MediaCmd>) {
                     let sessions = ordered_sessions(&manager);
                     match cmd {
                         MediaCmd::Next | MediaCmd::Previous => {
-                            let before = snapshot(&manager);
-                            let mut done = false;
-                            for session in &sessions {
-                                let ok = match cmd {
-                                    MediaCmd::Next => session
-                                        .TrySkipNextAsync()
-                                        .and_then(|o| o.get())
-                                        .unwrap_or(false),
-                                    _ => session
-                                        .TrySkipPreviousAsync()
-                                        .and_then(|o| o.get())
-                                        .unwrap_or(false),
+                            let next = matches!(cmd, MediaCmd::Next);
+                            let accepted = sessions.iter().any(|session| {
+                                let op = if next {
+                                    session.TrySkipNextAsync()
+                                } else {
+                                    session.TrySkipPreviousAsync()
                                 };
-                                if ok {
-                                    std::thread::sleep(Duration::from_millis(350));
-                                    if changed(&before, &snapshot(&manager)) {
-                                        done = true;
-                                        break;
-                                    }
-                                }
-                            }
-                            if !done {
-                                send_media_key(match cmd {
-                                    MediaCmd::Next => 0xB0,
-                                    _ => 0xB1,
-                                });
-                                std::thread::sleep(Duration::from_millis(350));
-                                done = changed(&before, &snapshot(&manager));
-                            }
-                            if !done {
-                                send_appcommand(match cmd {
-                                    MediaCmd::Next => 11,
-                                    _ => 12,
-                                });
+                                op.and_then(|o| o.get()).unwrap_or(false)
+                            });
+                            if !accepted {
+                                send_media_key(if next { 0xB0 } else { 0xB1 });
                             }
                         }
                         MediaCmd::PlayPause | MediaCmd::Seek(_) => {
@@ -373,24 +321,6 @@ fn send_media_key(vk: u16) {
             make(KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
         ];
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
-}
-
-fn send_appcommand(command: isize) {
-    use windows::core::w;
-    use windows::Win32::Foundation::{LPARAM, WPARAM};
-    use windows::Win32::UI::WindowsAndMessaging::{
-        FindWindowW, GetForegroundWindow, PostMessageW, WM_APPCOMMAND,
-    };
-    unsafe {
-        let lparam = LPARAM(command << 16);
-        let fg = GetForegroundWindow();
-        if !fg.is_invalid() {
-            let _ = PostMessageW(Some(fg), WM_APPCOMMAND, WPARAM(fg.0 as usize), lparam);
-        }
-        if let Ok(tray) = FindWindowW(w!("Shell_TrayWnd"), None) {
-            let _ = PostMessageW(Some(tray), WM_APPCOMMAND, WPARAM(tray.0 as usize), lparam);
-        }
     }
 }
 
