@@ -211,16 +211,22 @@ pub fn ui(
                     }
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(theme::SPACE_SM);
 
             match timer.tab {
                 TimerTab::Timer => {
-                    if !timer.pomodoro_armed && timer.deadline.is_none() && timer.paused_left.is_none() {
-                        timer.arm(Duration::from_secs(cfg.timer_minutes.max(1) as u64 * 60), false);
+                    if !timer.pomodoro_armed
+                        && timer.deadline.is_none()
+                        && timer.paused_left.is_none()
+                    {
+                        timer.arm(
+                            Duration::from_secs(cfg.timer_minutes.max(1) as u64 * 60),
+                            false,
+                        );
                     }
                     big_time(ui, timer.remaining().unwrap_or(timer.total), accent);
                     progress(ui, timer, accent);
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_SM);
                     // Preset chips.
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -237,7 +243,7 @@ pub fn ui(
                             }
                         }
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_SM);
                     // Custom minutes stepper.
                     ui.horizontal(|ui| {
                         let total_w = 44.0 + 90.0 + 44.0 + 12.0;
@@ -245,10 +251,7 @@ pub fn ui(
                         if step_button(ui, "−", accent) && cfg.timer_minutes > 1 {
                             cfg.timer_minutes -= 1;
                             changed = true;
-                            timer.arm(
-                                Duration::from_secs(cfg.timer_minutes as u64 * 60),
-                                false,
-                            );
+                            timer.arm(Duration::from_secs(cfg.timer_minutes as u64 * 60), false);
                         }
                         ui.add_space(6.0);
                         ui.add_sized(
@@ -264,10 +267,7 @@ pub fn ui(
                         if step_button(ui, "+", accent) && cfg.timer_minutes < 480 {
                             cfg.timer_minutes += 1;
                             changed = true;
-                            timer.arm(
-                                Duration::from_secs(cfg.timer_minutes as u64 * 60),
-                                false,
-                            );
+                            timer.arm(Duration::from_secs(cfg.timer_minutes as u64 * 60), false);
                         }
                     });
                     ui.add_space(10.0);
@@ -282,19 +282,15 @@ pub fn ui(
                     ui.vertical_centered(|ui| {
                         theme::label(
                             ui,
-                            egui::RichText::new(if timer.break_phase {
-                                "Break"
-                            } else {
-                                "Focus"
-                            })
-                            .size(13.0)
-                            .strong()
-                            .color(accent),
+                            egui::RichText::new(if timer.break_phase { "Break" } else { "Focus" })
+                                .size(13.0)
+                                .strong()
+                                .color(accent),
                         );
                     });
                     big_time(ui, timer.remaining().unwrap_or(timer.total), accent);
                     progress(ui, timer, accent);
-                    ui.add_space(8.0);
+                    ui.add_space(theme::SPACE_SM);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 6.0;
                         let total_w = 2.0 * 110.0 + 6.0;
@@ -371,7 +367,7 @@ pub fn ui(
                 }
             }
 
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_MD);
             theme::card_frame().show(ui, |ui| {
                 theme::row(ui, "Sound when done", |ui| {
                     if theme::toggle(ui, &mut cfg.timer_sound, accent) {
@@ -382,8 +378,7 @@ pub fn ui(
             ui.add_space(6.0);
         });
     if timer.any_running() {
-        ui.ctx()
-            .request_repaint_after(Duration::from_millis(100));
+        ui.ctx().request_repaint_after(Duration::from_millis(100));
     }
     changed
 }
@@ -484,11 +479,8 @@ fn primary_button(ui: &mut egui::Ui, label: &str, w: f32, accent: egui::Color32)
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 42.0), egui::Sense::click());
     let resp = theme::pointer(resp);
     let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-    ui.painter().rect_filled(
-        rect,
-        21.0,
-        accent.gamma_multiply(0.88 + hover * 0.12),
-    );
+    ui.painter()
+        .rect_filled(rect, 21.0, accent.gamma_multiply(0.88 + hover * 0.12));
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
