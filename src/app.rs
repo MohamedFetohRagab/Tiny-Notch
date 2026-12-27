@@ -80,6 +80,8 @@ pub struct NotchApp {
     media_cmd: Sender<MediaCmd>,
     thumb_tex: Option<egui::TextureHandle>,
     thumb_key: String,
+    thumb_generation: u64,
+    thumb_revision: u64,
     notifs: NotifState,
     notif_rx: Receiver<NotifState>,
     notif_cmd: Sender<NotifCmd>,
@@ -165,6 +167,8 @@ impl NotchApp {
             media_cmd,
             thumb_tex: None,
             thumb_key: String::new(),
+            thumb_generation: 0,
+            thumb_revision: 0,
             notifs: NotifState::default(),
             notif_rx,
             notif_cmd,
@@ -259,19 +263,28 @@ impl NotchApp {
     fn drain_channels(&mut self, ctx: &egui::Context) {
         while let Ok(mut m) = self.media_rx.try_recv() {
             m.received_at = Some(Instant::now());
-            // v16 art sync: key is source|title|artist|album.
-            // On ANY track change clear the old art immediately;
-            // only show art whose key matches the current track.
-            if m.thumbnail_key != self.thumb_key {
+            // v20 art sync: track identity is (key, generation);
+            // picture identity adds the content revision. On a
+            // track change clear old art immediately. When the
+            // media thread later delivers a CORRECTED picture
+            // for the same track (browser thumbnail lag), the
+            // revision changes and the texture is replaced —
+            // the old key-only check ignored that correction,
+            // so the previous song's art stuck all song long.
+            if m.thumbnail_key != self.thumb_key
+                || m.thumbnail_generation != self.thumb_generation
+            {
                 self.thumb_key = m.thumbnail_key.clone();
+                self.thumb_generation = m.thumbnail_generation;
+                self.thumb_revision = 0;
                 self.thumb_tex = None;
-                let expected = format!("{}|{}|{}", m.source_app, m.title, m.artist);
-                if m.thumbnail_key.starts_with(&expected) {
-                    self.thumb_tex = m
-                        .thumbnail_png
-                        .as_ref()
-                        .and_then(|bytes| decode_texture_square(ctx, bytes, "media-thumb"));
-                }
+            }
+            if m.thumbnail_revision != self.thumb_revision {
+                self.thumb_revision = m.thumbnail_revision;
+                self.thumb_tex = m
+                    .thumbnail_png
+                    .as_ref()
+                    .and_then(|bytes| decode_texture_square(ctx, bytes, "media-thumb"));
             }
             self.media = m;
         }
