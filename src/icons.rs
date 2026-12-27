@@ -59,7 +59,13 @@ pub fn battery(percent: Option<u8>, charging: bool) -> Icon {
 /// Each polyline is one egui line shape (round joins from the
 /// tessellator); v4 drew a filled circle at every flattened
 /// point, which is what made icons look fat at small sizes.
-pub fn draw(painter: &egui::Painter, center: egui::Pos2, icon: Icon, size: f32, color: egui::Color32) {
+pub fn draw(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    icon: Icon,
+    size: f32,
+    color: egui::Color32,
+) {
     let scale = size / 24.0;
     let origin = egui::pos2(center.x - 12.0 * scale, center.y - 12.0 * scale);
     let width = (1.7 * scale).clamp(1.0, 2.2);
