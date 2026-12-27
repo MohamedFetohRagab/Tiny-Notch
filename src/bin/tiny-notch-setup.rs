@@ -1,4 +1,4 @@
-//! Tiny Notch setup: a small self-contained installer/uninstaller.
+//! Brim setup: a small self-contained installer/uninstaller.
 //! Installs to %LOCALAPPDATA%\Programs\TinyNotch (no admin needed),
 //! creates a Start Menu shortcut, registers an entry in Windows
 //! Settings > Apps so it uninstalls like a real program, and can
@@ -77,7 +77,7 @@ fn cleanup_old_install() {
 }
 
 // ---------- v20 professional installer wizard ----------
-// Multi-step setup explaining what Tiny Notch is, why it was
+// Multi-step setup explaining what Brim is, why it was
 // made, what it does, where it installs and which options are
 // on, with real progress while installing. Same self-contained
 // binary; uninstall mode gets the same wizard treatment.
@@ -110,7 +110,7 @@ enum WorkMsg {
     Done(Result<String, String>),
 }
 
-const ACCENT: egui::Color32 = egui::Color32::from_rgb(56, 189, 248);
+const ACCENT: egui::Color32 = egui::Color32::from_rgb(255, 181, 71);
 const INK: egui::Color32 = egui::Color32::from_rgb(15, 23, 42);
 const DIM: egui::Color32 = egui::Color32::from_rgb(71, 85, 105);
 const SIDEBAR: egui::Color32 = egui::Color32::from_rgb(8, 12, 24);
@@ -184,7 +184,7 @@ impl SetupApp {
                 std::thread::sleep(std::time::Duration::from_millis(220));
             };
             let result = if uninstall_mode {
-                report(0.15, "Closing Tiny Notch…");
+                report(0.15, "Closing Brim…");
                 report(0.45, "Removing shortcut and Windows entry…");
                 report(0.75, "Removing settings…");
                 let r = uninstall();
@@ -288,7 +288,7 @@ impl eframe::App for SetupApp {
                     ui.add_space(10.0);
                 }
                 ui.label(
-                    egui::RichText::new("Tiny Notch")
+                    egui::RichText::new("Brim")
                         .size(20.0)
                         .strong()
                         .color(egui::Color32::WHITE),
@@ -341,13 +341,13 @@ impl eframe::App for SetupApp {
                     |ui| match self.step {
                         Step::Welcome => {
                             if self.uninstall_mode {
-                                heading(ui, "Uninstall Tiny Notch");
-                                body(ui, "This removes Tiny Notch from your PC: the program, its Start Menu shortcut, its entry in Windows Settings > Apps, and its settings.");
+                                heading(ui, "Uninstall Brim");
+                                body(ui, "This removes Brim from your PC: the program, its Start Menu shortcut, its entry in Windows Settings > Apps, and its settings.");
                                 body(ui, "Your files are not touched. Anything you dropped into the Shelf was only a temporary copy and is removed with the settings.");
                             } else {
-                                heading(ui, "Welcome to Tiny Notch");
-                                body(ui, "Tiny Notch is a small, customizable notch that lives at the top of your Windows screen. Hover it and it springs open with your music, notifications, devices and tools — move away and it shrinks back to a tiny pill with the clock.");
-                                body(ui, "It was made because Windows spreads these things across the taskbar, Action Center, Bluetooth settings and a dozen apps. Tiny Notch puts them in one light place that is always one hover away, runs quietly in the background, and uses very little memory.");
+                                heading(ui, "Welcome to Brim");
+                                body(ui, "Brim is a small, customizable notch that lives at the top of your Windows screen. Hover it and it springs open with your music, notifications, devices and tools — move away and it shrinks back to a tiny pill with the clock.");
+                                body(ui, "It was made because Windows spreads these things across the taskbar, Action Center, Bluetooth settings and a dozen apps. Brim puts them in one light place that is always one hover away, runs quietly in the background, and uses very little memory.");
                                 body(ui, "Setup takes under a minute and needs no admin rights.");
                             }
                         }
@@ -361,21 +361,21 @@ impl eframe::App for SetupApp {
                         }
                         Step::Options => {
                             heading(ui, "Install options");
-                            body(ui, &format!("Tiny Notch will be installed to:\n{}", install_dir().display()));
+                            body(ui, &format!("Brim will be installed to:\n{}", install_dir().display()));
                             ui.add_space(4.0);
-                            ui.checkbox(&mut self.start_with_windows, "Start Tiny Notch with Windows")
+                            ui.checkbox(&mut self.start_with_windows, "Start Brim with Windows")
                                 .on_hover_cursor(egui::CursorIcon::PointingHand);
                             ui.add_space(6.0);
                             ui.checkbox(&mut self.start_menu_shortcut, "Create a Start Menu shortcut")
                                 .on_hover_cursor(egui::CursorIcon::PointingHand);
                             ui.add_space(6.0);
-                            ui.checkbox(&mut self.launch_after, "Launch Tiny Notch when setup finishes")
+                            ui.checkbox(&mut self.launch_after, "Launch Brim when setup finishes")
                                 .on_hover_cursor(egui::CursorIcon::PointingHand);
                             ui.add_space(14.0);
                             body(ui, "It installs only for your user account, registers in Windows Settings > Apps for clean uninstall, and keeps settings in your AppData folder. No admin rights, no background services, no network access.");
                         }
                         Step::Installing => {
-                            heading(ui, if self.uninstall_mode { "Removing Tiny Notch…" } else { "Installing Tiny Notch…" });
+                            heading(ui, if self.uninstall_mode { "Removing Brim…" } else { "Installing Brim…" });
                             ui.add_space(10.0);
                             ui.add(
                                 egui::ProgressBar::new(self.progress)
@@ -392,12 +392,12 @@ impl eframe::App for SetupApp {
                                 body(ui, err);
                                 body(ui, "Nothing was half-installed on purpose: try again, and if it keeps failing, run the portable tiny-notch.exe instead — it needs no installation.");
                             } else if self.uninstall_mode {
-                                heading(ui, "Tiny Notch removed");
+                                heading(ui, "Brim removed");
                                 body(ui, &self.status.clone());
                             } else {
                                 heading(ui, "You're all set");
                                 body(ui, &self.status.clone());
-                                body(ui, "Hover the pill at the top-center of your screen to open it. Right-click it to hide it away, and use the tray icon for Settings or Quit. To uninstall later, use Windows Settings > Apps > Tiny Notch.");
+                                body(ui, "Hover the pill at the top-center of your screen to open it. Right-click it to hide it away, and use the tray icon for Settings or Quit. To uninstall later, use Windows Settings > Apps > Brim.");
                             }
                         }
                     },
@@ -472,7 +472,7 @@ fn install_with_progress(
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     report(0.22, "Closing any running copy…");
     kill_running();
-    report(0.42, "Copying Tiny Notch…");
+    report(0.42, "Copying Brim…");
     let exe = dir.join("tiny-notch.exe");
     std::fs::write(&exe, APP_EXE).map_err(|e| e.to_string())?;
     // Uninstaller = a copy of this setup binary.
@@ -489,11 +489,11 @@ fn install_with_progress(
     report(0.88, "Applying your options…");
     set_run_key(start_with_windows, &exe);
     if launch_after {
-        report(0.96, "Launching Tiny Notch…");
+        report(0.96, "Launching Brim…");
         let _ = std::process::Command::new(&exe).spawn();
     }
     report(1.0, "Done");
-    Ok("Tiny Notch is installed and lives in your system tray.".into())
+    Ok("Brim is installed and lives in your system tray.".into())
 }
 
 fn uninstall() -> Result<String, String> {
@@ -508,7 +508,7 @@ fn uninstall() -> Result<String, String> {
     let _ = std::fs::remove_file(dir.join("tiny-notch.exe"));
     // Self-delete the uninstaller + folder after we exit.
     schedule_self_delete(&dir);
-    Ok("Uninstalled. Thanks for trying Tiny Notch.".into())
+    Ok("Uninstalled. Thanks for trying Brim.".into())
 }
 
 fn kill_running() {
@@ -565,7 +565,7 @@ fn create_shortcut(target: &std::path::Path) -> Result<(), String> {
         if let Some(parent) = target.parent() {
             let _ = link.SetWorkingDirectory(PCWSTR(wide(&parent.to_string_lossy()).as_ptr()));
         }
-        let _ = link.SetDescription(w!("Tiny Notch"));
+        let _ = link.SetDescription(w!("Brim"));
         // Shortcut shows the app icon embedded in the exe.
         let _ = link.SetIconLocation(PCWSTR(wide(&target.to_string_lossy()).as_ptr()), 0);
         let persist: IPersistFile = link.cast().map_err(|e| e.to_string())?;
@@ -613,7 +613,7 @@ fn register_uninstall_entry(dir: &std::path::Path) -> Result<(), String> {
         )
         .ok()
         .map_err(|e| e.to_string())?;
-        reg_set_string(key, "DisplayName", "Tiny Notch");
+        reg_set_string(key, "DisplayName", "Brim");
         reg_set_string(key, "DisplayVersion", VERSION);
         reg_set_string(key, "Publisher", "Mohamed Fetoh");
         reg_set_string(key, "InstallLocation", &dir.to_string_lossy());
@@ -717,9 +717,9 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(if uninstall_mode {
-                "Uninstall Tiny Notch"
+                "Uninstall Brim"
             } else {
-                "Install Tiny Notch"
+                "Install Brim"
             })
             .with_inner_size([680.0, 480.0])
             .with_resizable(false)
@@ -727,7 +727,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "Tiny Notch Setup",
+        "Brim Setup",
         options,
         Box::new(move |cc| {
             install_fonts(&cc.egui_ctx);
