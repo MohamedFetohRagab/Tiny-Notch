@@ -36,6 +36,40 @@ pub const RADIUS_COLLAPSED: f32 = 14.0;
 pub const RADIUS_EXPANDED: f32 = 32.0;
 pub const RADIUS_CARD: f32 = 18.0;
 
+// ---- Design tokens (Stage 1 UI polish) ----
+// One spacing/radius/border/type scale for every page, so
+// components stop inventing their own numbers. Values match
+// the proportions the user already approved; this is
+// consistency, not a redesign.
+pub const SPACE_XS: f32 = 4.0;
+pub const SPACE_SM: f32 = 8.0;
+pub const SPACE_MD: f32 = 12.0;
+pub const RADIUS_SMALL: f32 = 10.0;
+pub const RADIUS_MEDIUM: f32 = 14.0;
+pub const BORDER_W: f32 = 1.0;
+pub const BORDER_W_THIN: f32 = 0.5;
+pub const TYPE_TITLE: f32 = 15.5;
+pub const TYPE_BODY: f32 = 13.0;
+pub const TYPE_DIM: f32 = 12.0;
+pub const TYPE_FAINT: f32 = 11.0;
+pub const TYPE_SECTION: f32 = 10.5;
+/// Shared semantic colors (were hard-coded per page).
+pub fn danger() -> egui::Color32 {
+    egui::Color32::from_rgb(255, 69, 58)
+}
+pub fn danger_soft() -> egui::Color32 {
+    egui::Color32::from_rgb(255, 99, 88)
+}
+pub fn warning() -> egui::Color32 {
+    egui::Color32::from_rgb(255, 159, 10)
+}
+/// Top-edge highlight for glass/acrylic depth: a brighter
+/// rim than the border, used sparingly (pill outline, cards).
+pub fn highlight() -> egui::Color32 {
+    let b = palette().border;
+    egui::Color32::from_rgba_unmultiplied(b.0, b.1, b.2, (b.3 as u16 * 2).min(160) as u8)
+}
+
 pub const PAD: f32 = 18.0;
 pub const NAV_H: f32 = 44.0;
 
@@ -50,11 +84,16 @@ pub const NAV_H: f32 = 44.0;
 // other styles turn the backdrop off.
 #[derive(Clone, Copy)]
 pub struct Palette {
-    pub bg: (u8,u8,u8,u8), pub card: (u8,u8,u8,u8), pub card_hover: (u8,u8,u8,u8),
-    pub border: (u8,u8,u8,u8), pub text: (u8,u8,u8,u8), pub dim: (u8,u8,u8,u8),
-    pub faint: (u8,u8,u8,u8), pub accent: (u8,u8,u8),
+    pub bg: (u8, u8, u8, u8),
+    pub card: (u8, u8, u8, u8),
+    pub card_hover: (u8, u8, u8, u8),
+    pub border: (u8, u8, u8, u8),
+    pub text: (u8, u8, u8, u8),
+    pub dim: (u8, u8, u8, u8),
+    pub faint: (u8, u8, u8, u8),
+    pub accent: (u8, u8, u8),
 }
-pub const STYLES: &[(&str,&str,Palette)] = &[
+pub const STYLES: &[(&str, &str, Palette)] = &[
     // v16: every style is (near-)opaque and self-coherent.
     // Research conclusion: DWM system backdrop (Acrylic/Mica)
     // needs a non-layered window, dark-mode attribute set first,
@@ -63,8 +102,34 @@ pub const STYLES: &[(&str,&str,Palette)] = &[
     // WHOLE 608x408 window (user screenshot: gray wash + diagonal
     // mesh lines). So Acrylic/Glass are redesigned as solid
     // frosted variants that actually look good in egui.
-    ("classic","Classic Black",Palette{bg:(8,8,10,255),card:(255,255,255,22),card_hover:(255,255,255,40),border:(255,255,255,24),text:(255,255,255,248),dim:(255,255,255,170),faint:(255,255,255,132),accent:(56,189,248)}),
-    ("acrylic","Acrylic",Palette{bg:(32,40,52,255),card:(255,255,255,34),card_hover:(255,255,255,56),border:(255,255,255,72),text:(255,255,255,252),dim:(226,238,255,215),faint:(205,222,245,175),accent:(125,211,252)}),
+    (
+        "classic",
+        "Classic Black",
+        Palette {
+            bg: (8, 8, 10, 255),
+            card: (255, 255, 255, 22),
+            card_hover: (255, 255, 255, 40),
+            border: (255, 255, 255, 24),
+            text: (255, 255, 255, 248),
+            dim: (255, 255, 255, 170),
+            faint: (255, 255, 255, 132),
+            accent: (56, 189, 248),
+        },
+    ),
+    (
+        "acrylic",
+        "Acrylic",
+        Palette {
+            bg: (30, 38, 50, 248),
+            card: (255, 255, 255, 30),
+            card_hover: (255, 255, 255, 50),
+            border: (255, 255, 255, 64),
+            text: (255, 255, 255, 252),
+            dim: (226, 238, 255, 215),
+            faint: (205, 222, 245, 175),
+            accent: (125, 211, 252),
+        },
+    ),
     // v21 Glass, after the wyspa/Ripple Island screenshot the
     // user sent: warm translucent tinted glass, bright rim,
     // soft white cards. Their glass is rustyfiles' HyperGlass
@@ -72,54 +137,139 @@ pub const STYLES: &[(&str,&str,Palette)] = &[
     // window), so this is a near-opaque warm tint plus an
     // album-art-colour gradient painted in the pill (app.rs)
     // and on the music page — the tint follows the song.
-    ("glass","Glass",Palette{bg:(43,26,30,242),card:(255,255,255,30),card_hover:(255,255,255,54),border:(255,255,255,74),text:(255,255,255,252),dim:(255,240,235,205),faint:(255,232,224,165),accent:(251,191,36)}),
-    ("midnight","Midnight Blue",Palette{bg:(8,18,40,255),card:(96,165,250,34),card_hover:(96,165,250,58),border:(147,197,253,56),text:(239,246,255,252),dim:(191,219,254,205),faint:(160,200,250,165),accent:(96,165,250)}),
-    ("light","Light",Palette{bg:(243,245,248,255),card:(15,23,42,20),card_hover:(15,23,42,36),border:(15,23,42,42),text:(15,23,42,250),dim:(51,65,85,220),faint:(90,105,128,205),accent:(2,132,199)}),
-    ("sunset","Sunset",Palette{bg:(34,16,26,255),card:(251,146,60,34),card_hover:(251,146,60,58),border:(253,186,116,58),text:(255,247,237,252),dim:(254,215,170,210),faint:(240,195,150,175),accent:(251,146,60)}),
+    (
+        "glass",
+        "Glass",
+        Palette {
+            bg: (42, 25, 29, 244),
+            card: (255, 255, 255, 28),
+            card_hover: (255, 255, 255, 48),
+            border: (255, 255, 255, 66),
+            text: (255, 255, 255, 252),
+            dim: (255, 240, 235, 205),
+            faint: (255, 232, 224, 165),
+            accent: (251, 191, 36),
+        },
+    ),
+    (
+        "midnight",
+        "Midnight Blue",
+        Palette {
+            bg: (8, 18, 40, 255),
+            card: (96, 165, 250, 34),
+            card_hover: (96, 165, 250, 58),
+            border: (147, 197, 253, 56),
+            text: (239, 246, 255, 252),
+            dim: (191, 219, 254, 205),
+            faint: (160, 200, 250, 165),
+            accent: (96, 165, 250),
+        },
+    ),
+    (
+        "light",
+        "Light",
+        Palette {
+            bg: (243, 245, 248, 255),
+            card: (15, 23, 42, 20),
+            card_hover: (15, 23, 42, 36),
+            border: (15, 23, 42, 42),
+            text: (15, 23, 42, 250),
+            dim: (51, 65, 85, 220),
+            faint: (90, 105, 128, 205),
+            accent: (2, 132, 199),
+        },
+    ),
+    (
+        "sunset",
+        "Sunset",
+        Palette {
+            bg: (34, 16, 26, 255),
+            card: (251, 146, 60, 34),
+            card_hover: (251, 146, 60, 58),
+            border: (253, 186, 116, 58),
+            text: (255, 247, 237, 252),
+            dim: (254, 215, 170, 210),
+            faint: (240, 195, 150, 175),
+            accent: (251, 146, 60),
+        },
+    ),
 ];
 static CURRENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-pub fn set_style(name:&str){
-    let i=STYLES.iter().position(|(n,_,_)|*n==name).unwrap_or(0);
-    CURRENT.store(i,std::sync::atomic::Ordering::Relaxed);
+pub fn set_style(name: &str) {
+    let i = STYLES.iter().position(|(n, _, _)| *n == name).unwrap_or(0);
+    CURRENT.store(i, std::sync::atomic::Ordering::Relaxed);
 }
-pub fn palette()->Palette{STYLES[CURRENT.load(std::sync::atomic::Ordering::Relaxed).min(STYLES.len()-1)].2}
-pub fn current_style()->&'static str{STYLES[CURRENT.load(std::sync::atomic::Ordering::Relaxed).min(STYLES.len()-1)].0}
-pub fn is_acrylic()->bool{current_style()=="acrylic"}
-pub fn is_glass()->bool{current_style()=="glass"}
-pub fn style_accent()->egui::Color32{let a=palette().accent;egui::Color32::from_rgb(a.0,a.1,a.2)}
-fn c(t:(u8,u8,u8,u8))->egui::Color32{egui::Color32::from_rgba_unmultiplied(t.0,t.1,t.2,t.3)}
-pub fn bg() -> egui::Color32 { c(palette().bg) }
-pub fn card() -> egui::Color32 { c(palette().card) }
-pub fn card_hover() -> egui::Color32 { c(palette().card_hover) }
-pub fn border() -> egui::Color32 { c(palette().border) }
-pub fn text() -> egui::Color32 { c(palette().text) }
-pub fn text_dim() -> egui::Color32 { c(palette().dim) }
-pub fn text_faint() -> egui::Color32 { c(palette().faint) }
+pub fn palette() -> Palette {
+    STYLES[CURRENT
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .min(STYLES.len() - 1)]
+    .2
+}
+pub fn current_style() -> &'static str {
+    STYLES[CURRENT
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .min(STYLES.len() - 1)]
+    .0
+}
+pub fn is_acrylic() -> bool {
+    current_style() == "acrylic"
+}
+pub fn is_glass() -> bool {
+    current_style() == "glass"
+}
+pub fn style_accent() -> egui::Color32 {
+    let a = palette().accent;
+    egui::Color32::from_rgb(a.0, a.1, a.2)
+}
+fn c(t: (u8, u8, u8, u8)) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(t.0, t.1, t.2, t.3)
+}
+pub fn bg() -> egui::Color32 {
+    c(palette().bg)
+}
+pub fn card() -> egui::Color32 {
+    c(palette().card)
+}
+pub fn card_hover() -> egui::Color32 {
+    c(palette().card_hover)
+}
+pub fn border() -> egui::Color32 {
+    c(palette().border)
+}
+pub fn text() -> egui::Color32 {
+    c(palette().text)
+}
+pub fn text_dim() -> egui::Color32 {
+    c(palette().dim)
+}
+pub fn text_faint() -> egui::Color32 {
+    c(palette().faint)
+}
 
 pub fn title(s: &str) -> egui::RichText {
     egui::RichText::new(crate::arabic::shape(s))
-        .size(15.5)
+        .size(TYPE_TITLE)
         .strong()
         .color(text())
 }
 pub fn body(s: &str) -> egui::RichText {
     egui::RichText::new(crate::arabic::shape(s))
-        .size(13.0)
+        .size(TYPE_BODY)
         .color(text())
 }
 pub fn dim(s: &str) -> egui::RichText {
     egui::RichText::new(crate::arabic::shape(s))
-        .size(12.0)
+        .size(TYPE_DIM)
         .color(text_dim())
 }
 pub fn faint(s: &str) -> egui::RichText {
     egui::RichText::new(crate::arabic::shape(s))
-        .size(11.0)
+        .size(TYPE_FAINT)
         .color(text_faint())
 }
 pub fn section(s: &str) -> egui::RichText {
     egui::RichText::new(crate::arabic::shape(s).to_uppercase())
-        .size(10.5)
+        .size(TYPE_SECTION)
         .strong()
         .color(text_faint())
 }
@@ -135,17 +285,30 @@ pub fn label(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>) -> egui::Resp
 pub fn card_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(card())
-        .stroke(egui::Stroke::new(1.0_f32, border()))
+        .stroke(egui::Stroke::new(BORDER_W, border()))
         .corner_radius(RADIUS_CARD)
         .inner_margin(egui::Margin::symmetric(14, 10))
+        .shadow(egui::Shadow {
+            offset: [0, 2],
+            blur: 8,
+            spread: 0,
+            color: egui::Color32::from_black_alpha(28),
+        })
 }
 
 /// Empty-state block: big native icon in a tinted circle, title, hint.
-pub fn empty_state(ui: &mut egui::Ui, glyph: crate::icons::Icon, head: &str, hint: &str, accent: egui::Color32) {
+pub fn empty_state(
+    ui: &mut egui::Ui,
+    glyph: crate::icons::Icon,
+    head: &str,
+    hint: &str,
+    accent: egui::Color32,
+) {
     ui.vertical_centered(|ui| {
         ui.add_space(18.0);
         let (rect, _) = ui.allocate_exact_size(egui::vec2(56.0, 56.0), egui::Sense::hover());
-        ui.painter().circle_filled(rect.center(), 28.0, accent.gamma_multiply(0.16));
+        ui.painter()
+            .circle_filled(rect.center(), 28.0, accent.gamma_multiply(0.16));
         crate::icons::draw(ui.painter(), rect.center(), glyph, 26.0, accent);
         ui.add_space(6.0);
         label(ui, title(head));
@@ -174,8 +337,11 @@ pub fn toggle(ui: &mut egui::Ui, on: &mut bool, accent: egui::Color32) -> bool {
     );
     ui.painter().rect_filled(rect, 11.5, track);
     let knob_x = egui::lerp((rect.min.x + 11.5)..=(rect.max.x - 11.5), t);
-    ui.painter()
-        .circle_filled(egui::pos2(knob_x, rect.center().y), 9.0, egui::Color32::WHITE);
+    ui.painter().circle_filled(
+        egui::pos2(knob_x, rect.center().y),
+        9.0,
+        egui::Color32::WHITE,
+    );
     if resp.clicked() {
         *on = !*on;
         return true;
@@ -210,7 +376,11 @@ pub fn icon_button(
     let resp = pointer(resp);
     let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
     if hover > 0.01 {
-        ui.painter().circle_filled(rect.center(), diameter / 2.0, hover_fill.gamma_multiply(hover));
+        ui.painter().circle_filled(
+            rect.center(),
+            diameter / 2.0,
+            hover_fill.gamma_multiply(hover),
+        );
     }
     crate::icons::draw(ui.painter(), rect.center(), glyph, icon_size, color);
     resp.clicked()
