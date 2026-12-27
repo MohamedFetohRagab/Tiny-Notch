@@ -1,8 +1,10 @@
 <p align="center">
-  <img src="assets/icon/icon-128.png" width="96" alt="Tiny Notch icon">
+  <img src="assets/icon/icon-128.png" width="96" alt="Brim icon">
 </p>
 
-<h1 align="center">Tiny Notch</h1>
+<h1 align="center">Brim</h1>
+
+<p align="center">Everything at the top edge. (Formerly Tiny Notch.)</p>
 
 <p align="center">
   A customizable Windows notch, built from scratch in Rust.<br>
@@ -11,7 +13,7 @@
 </p>
 
 <p align="center">
-  <strong>⬇️ <a href="https://github.com/MohamedFetohRagab/Tiny-Notch/releases/latest/download/tiny-notch-windows.zip">Download Tiny Notch for Windows</a></strong>
+  <strong>⬇️ <a href="https://github.com/MohamedFetohRagab/Tiny-Notch/releases/latest/download/tiny-notch-windows.zip">Download Brim for Windows</a></strong>
 </p>
 
 ## Screenshots
@@ -32,7 +34,7 @@
 
 ## What it is
 
-Tiny Notch sits flush with the top edge of the screen as a small
+Brim sits flush with the top edge of the screen as a small
 pill showing the clock (and a bell when you have unread
 notifications). Hover it and it springs open into a panel of pages.
 Move the mouse away and it collapses back. Right-click it to hide
@@ -102,7 +104,7 @@ Prefer portable? Just run **tiny-notch.exe** directly, no install.
 
 ## Uninstall
 
-Windows Settings > Apps > Tiny Notch > Uninstall, or run
+Windows Settings > Apps > Brim > Uninstall, or run
 `uninstall.exe` in the install folder. This removes the app, its
 shortcut, settings, and registry entries.
 
@@ -120,13 +122,13 @@ Settings are stored in `%APPDATA%\TinyNotch\tiny-notch.json`
 
 ## Privacy
 
-Tiny Notch is local-first. It reads Windows notifications, media
+Brim is local-first. It reads Windows notifications, media
 sessions, and Bluetooth device state on your own machine: no
 accounts, no analytics, and no network calls at all.
 
 ## Troubleshooting
 
-Tiny Notch keeps a small log at `%APPDATA%\TinyNotch\log.txt`
+Brim keeps a small log at `%APPDATA%\TinyNotch\log.txt`
 (rotated to `log.old.txt` past 256 KiB). It records operational
 facts only — startup, config save/load failures, worker and
 registry errors, panics — never notification text or file paths you picked. If something misbehaves,
