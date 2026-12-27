@@ -7,6 +7,17 @@ pub struct MediaState {
     pub playing: bool,
     pub thumbnail_png: Option<Vec<u8>>,
     pub thumbnail_key: String,
+    /// v20: monotonically increasing token for the current
+    /// track. A thumbnail fetch started for an older generation
+    /// must never be shown for the current track.
+    pub thumbnail_generation: u64,
+    /// v20: content hash of `thumbnail_png`. Browsers often
+    /// report the new title before their thumbnail stream has
+    /// switched, so the same track can legitimately receive a
+    /// corrected picture a second later; a changed revision
+    /// tells the UI to replace the texture even though the
+    /// track key did not change.
+    pub thumbnail_revision: u64,
     /// Playback position / total length in seconds, when the session
     /// reports a timeline (0 = unknown).
     pub position_secs: f64,
@@ -105,6 +116,174 @@ pub fn prune_dismissed(
 ) {
     let present: std::collections::HashSet<u32> = items.iter().map(|i| i.id).collect();
     dismissed.retain(|id| present.contains(id));
+}
+
+/// v20 album-art fetch state machine (pure, unit-tested).
+///
+/// Root cause it defends against: Chromium-based browsers
+/// (Zen/Chrome/Edge) update GSMTC title/artist the moment a
+/// track changes, but their thumbnail stream can still serve
+/// the PREVIOUS track's picture for a short window. The old
+/// code fetched the thumbnail exactly once, at the first poll
+/// that saw the new title — i.e. precisely inside that stale
+/// window — and then never refetched while the key stayed the
+/// same, so the wrong picture stuck for the whole song. The UI
+/// compounded it by only decoding art when the key changed.
+///
+/// Fix: every track gets a generation token; the thumbnail is
+/// refetched on a short retry schedule (and periodically
+/// after), each fetch re-verifies the track key, late results
+/// for an older generation are discarded, and a changed
+/// content hash bumps the revision so the UI swaps the texture.
+#[derive(Clone, Debug, Default)]
+pub struct ArtTracker {
+    pub key: String,
+    pub generation: u64,
+    pub revision: u64,
+    pub attempts: u32,
+    /// Seconds (monotonic clock supplied by caller) when the
+    /// current track was first seen.
+    pub track_since: f64,
+    pub last_fetch_at: f64,
+}
+
+impl ArtTracker {
+    /// Observe the current track key. Returns true when the
+    /// track changed (caller must clear displayed art at once).
+    pub fn observe(&mut self, key: &str, now: f64) -> bool {
+        if key == self.key {
+            return false;
+        }
+        self.key = key.to_string();
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.revision = 0;
+        self.attempts = 0;
+        self.track_since = now;
+        self.last_fetch_at = f64::NEG_INFINITY;
+        true
+    }
+
+    /// Whether a thumbnail (re)fetch is due now: immediately on
+    /// a new track, then at ~0.8s / 2s / 5s after the change
+    /// (the browser stale-thumbnail window), then every 10s so
+    /// a late correction still lands.
+    pub fn fetch_due(&self, now: f64) -> bool {
+        if self.key.is_empty() {
+            return false;
+        }
+        let age = now - self.track_since;
+        match self.attempts {
+            0 => true,
+            1 => age >= 0.79,
+            2 => age >= 1.99,
+            3 => age >= 4.99,
+            _ => now - self.last_fetch_at >= 9.99,
+        }
+    }
+
+    pub fn mark_fetch(&mut self, now: f64) {
+        self.attempts = self.attempts.saturating_add(1);
+        self.last_fetch_at = now;
+    }
+
+    /// Accept fetched bytes only if they belong to the current
+    /// generation AND the track key re-read after the fetch
+    /// still matches. Returns Some(revision) when the picture
+    /// actually changed, None for stale/duplicate results.
+    pub fn accept(
+        &mut self,
+        generation: u64,
+        key_after_fetch: &str,
+        bytes: &[u8],
+    ) -> Option<u64> {
+        if generation != self.generation || key_after_fetch != self.key {
+            return None;
+        }
+        let hash = art_hash(bytes);
+        if hash == self.revision {
+            return None;
+        }
+        self.revision = hash;
+        Some(hash)
+    }
+
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// FNV-1a content hash; never 0 for non-empty input we accept
+/// (0 is reserved for "no art yet").
+pub fn art_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    if h == 0 { 1 } else { h }
+}
+
+#[cfg(test)]
+mod art_logic_tests {
+    use super::*;
+
+    #[test]
+    fn new_track_clears_and_bumps_generation() {
+        let mut t = ArtTracker::default();
+        assert!(t.observe("zen|Song A|X|", 0.0));
+        let g = t.generation;
+        assert!(!t.observe("zen|Song A|X|", 0.3));
+        assert_eq!(t.generation, g);
+        assert!(t.observe("zen|Song B|Y|", 4.0));
+        assert!(t.generation > g);
+        assert_eq!(t.revision, 0);
+    }
+
+    #[test]
+    fn refetch_schedule_covers_stale_window() {
+        let mut t = ArtTracker::default();
+        t.observe("k", 100.0);
+        assert!(t.fetch_due(100.0));
+        t.mark_fetch(100.0);
+        assert!(!t.fetch_due(100.4));
+        assert!(t.fetch_due(100.8));
+        t.mark_fetch(100.8);
+        assert!(!t.fetch_due(101.5));
+        assert!(t.fetch_due(102.0));
+        t.mark_fetch(102.0);
+        assert!(t.fetch_due(105.0));
+        t.mark_fetch(105.0);
+        assert!(!t.fetch_due(110.0));
+        assert!(t.fetch_due(115.0));
+    }
+
+    #[test]
+    fn late_fetch_for_old_track_is_discarded() {
+        let mut t = ArtTracker::default();
+        t.observe("song-a", 0.0);
+        let gen_a = t.generation;
+        t.observe("song-b", 1.0);
+        // Fetch started for A completes after B started.
+        assert_eq!(t.accept(gen_a, "song-a", b"art-a"), None);
+        // Fetch for B but key moved on during the read.
+        let gen_b = t.generation;
+        assert_eq!(t.accept(gen_b, "song-c", b"art-b"), None);
+        assert_eq!(t.revision, 0);
+    }
+
+    #[test]
+    fn corrected_art_same_track_bumps_revision() {
+        let mut t = ArtTracker::default();
+        t.observe("song-b", 0.0);
+        let g = t.generation;
+        // First fetch inside the stale window: previous art.
+        let r1 = t.accept(g, "song-b", b"previous-song-art").unwrap();
+        // Retry after the browser catches up: real art.
+        let r2 = t.accept(g, "song-b", b"real-song-b-art").unwrap();
+        assert_ne!(r1, r2);
+        // Same bytes again: no churn.
+        assert_eq!(t.accept(g, "song-b", b"real-song-b-art"), None);
+    }
 }
 
 #[cfg(test)]
