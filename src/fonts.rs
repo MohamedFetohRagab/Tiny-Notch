@@ -21,8 +21,7 @@ pub fn install(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
 
     // Segoe UI regular for the whole UI, Semibold for the clock.
-    let regular = read_windows_font("SegUIVar.ttf")
-        .or_else(|| read_windows_font("segoeui.ttf"));
+    let regular = read_windows_font("SegUIVar.ttf").or_else(|| read_windows_font("segoeui.ttf"));
     let semibold = read_windows_font("seguisb.ttf").or_else(|| read_windows_font("segoeuib.ttf"));
 
     if let Some(bytes) = regular {
