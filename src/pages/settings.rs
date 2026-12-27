@@ -156,6 +156,19 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
             });
             ui.add_space(12.0);
 
+            theme::label(ui, theme::section("Music"));
+            ui.add_space(7.0);
+            theme::card_frame().show(ui, |ui| {
+                icon_row(ui, icons::MUSIC, accent, "Show lyrics", |ui| {
+                    if theme::toggle(ui, &mut cfg.show_lyrics, accent) {
+                        changed = true;
+                    }
+                });
+                ui.add_space(3.0);
+                theme::label(ui, theme::faint("Synced lyrics from LRCLIB. Only the song title, artist and length are sent; off means no requests."));
+            });
+            ui.add_space(12.0);
+
             theme::label(ui, theme::section("Clock"));
             ui.add_space(7.0);
             theme::card_frame().show(ui, |ui| {
