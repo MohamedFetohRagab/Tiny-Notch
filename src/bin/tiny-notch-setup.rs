@@ -39,8 +39,11 @@ fn old_install_dir() -> PathBuf {
 fn old_shortcut_path() -> PathBuf {
     let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
     PathBuf::from(base)
-        .join("Microsoft").join("Windows").join("Start Menu")
-        .join("Programs").join("Tony Notch.lnk")
+        .join("Microsoft")
+        .join("Windows")
+        .join("Start Menu")
+        .join("Programs")
+        .join("Tony Notch.lnk")
 }
 fn old_config_dir() -> PathBuf {
     let base = std::env::var("APPDATA").unwrap_or_else(|_| ".".into());
@@ -61,14 +64,17 @@ fn cleanup_old_install() {
         if RegOpenKeyExW(
             HKEY_CURRENT_USER,
             w!(r"Software\Microsoft\Windows\CurrentVersion\Run"),
-            None, KEY_SET_VALUE, &mut key,
-        ).is_ok() {
+            None,
+            KEY_SET_VALUE,
+            &mut key,
+        )
+        .is_ok()
+        {
             let _ = RegDeleteValueW(key, w!("TonyNotch"));
             let _ = RegCloseKey(key);
         }
     }
 }
-
 
 // ---------- v20 professional installer wizard ----------
 // Multi-step setup explaining what Tiny Notch is, why it was
@@ -242,7 +248,10 @@ fn primary_button(ui: &mut egui::Ui, label: &str) -> bool {
     ui.add_sized(
         [150.0, 40.0],
         egui::Button::new(
-            egui::RichText::new(label).size(14.0).strong().color(egui::Color32::WHITE),
+            egui::RichText::new(label)
+                .size(14.0)
+                .strong()
+                .color(egui::Color32::WHITE),
         )
         .fill(egui::Color32::from_rgb(2, 132, 199))
         .corner_radius(10.0),
@@ -268,7 +277,11 @@ impl eframe::App for SetupApp {
         egui::SidePanel::left("setup-sidebar")
             .exact_width(196.0)
             .resizable(false)
-            .frame(egui::Frame::new().fill(SIDEBAR).inner_margin(egui::Margin::same(20)))
+            .frame(
+                egui::Frame::new()
+                    .fill(SIDEBAR)
+                    .inner_margin(egui::Margin::same(20)),
+            )
             .show(ctx, |ui| {
                 if let Some(icon) = &self.icon {
                     ui.image((icon.id(), egui::vec2(64.0, 64.0)));
@@ -289,18 +302,19 @@ impl eframe::App for SetupApp {
                 for (label, step) in self.steps() {
                     let active = *step == self.step;
                     ui.horizontal(|ui| {
-                        let dot = if active { ACCENT } else { egui::Color32::from_rgb(71, 85, 105) };
+                        let dot = if active {
+                            ACCENT
+                        } else {
+                            egui::Color32::from_rgb(71, 85, 105)
+                        };
                         ui.label(egui::RichText::new("●").size(8.0).color(dot));
-                        ui.label(
-                            egui::RichText::new(*label)
-                                .size(13.0)
-                                .strong()
-                                .color(if active {
-                                    egui::Color32::WHITE
-                                } else {
-                                    egui::Color32::from_rgb(148, 163, 184)
-                                }),
-                        );
+                        ui.label(egui::RichText::new(*label).size(13.0).strong().color(
+                            if active {
+                                egui::Color32::WHITE
+                            } else {
+                                egui::Color32::from_rgb(148, 163, 184)
+                            },
+                        ));
                     });
                     ui.add_space(10.0);
                 }
@@ -544,8 +558,8 @@ fn create_shortcut(target: &PathBuf) -> Result<(), String> {
         use windows::Win32::System::Com::*;
         use windows::Win32::UI::Shell::*;
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)
-            .map_err(|e| e.to_string())?;
+        let link: IShellLinkW =
+            CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(|e| e.to_string())?;
         link.SetPath(PCWSTR(wide(&target.to_string_lossy()).as_ptr()))
             .map_err(|e| e.to_string())?;
         if let Some(parent) = target.parent() {
@@ -575,13 +589,7 @@ fn reg_set_string(key: windows::Win32::System::Registry::HKEY, name: &str, value
     let v = wide(value);
     let bytes = unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2) };
     unsafe {
-        let _ = RegSetValueExW(
-            key,
-            PCWSTR(wide(name).as_ptr()),
-            None,
-            REG_SZ,
-            Some(bytes),
-        );
+        let _ = RegSetValueExW(key, PCWSTR(wide(name).as_ptr()), None, REG_SZ, Some(bytes));
     }
 }
 
@@ -705,8 +713,7 @@ fn main() -> eframe::Result {
                 .unwrap_or_default()
         })
         .unwrap_or_default();
-    let uninstall_mode =
-        exe_name.contains("uninstall") || args.iter().any(|a| a == "--uninstall");
+    let uninstall_mode = exe_name.contains("uninstall") || args.iter().any(|a| a == "--uninstall");
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title(if uninstall_mode {
@@ -733,7 +740,6 @@ fn main() -> eframe::Result {
     )
 }
 
-
 fn install_fonts(ctx: &egui::Context) {
     let windir = std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".to_string());
     let regular = std::fs::read(format!(r"{windir}\Fonts\SegUIVar.ttf"))
@@ -745,7 +751,11 @@ fn install_fonts(ctx: &egui::Context) {
             std::sync::Arc::new(egui::FontData::from_owned(bytes)),
         );
         for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            fonts.families.entry(family).or_default().insert(0, "segoe-ui".to_owned());
+            fonts
+                .families
+                .entry(family)
+                .or_default()
+                .insert(0, "segoe-ui".to_owned());
         }
         ctx.set_fonts(fonts);
     }
