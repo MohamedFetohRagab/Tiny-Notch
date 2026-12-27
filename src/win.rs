@@ -423,11 +423,21 @@ mod imp {
             let changed = |before: &(String, f64), after: &(String, f64)| {
                 after.0 != before.0 || after.1 < before.1 - 1.0 || after.1 > before.1 + 2.5
             };
-            let mut last_key = String::new();
+            // v20: generation-token art tracker with a refetch
+            // schedule (see state::ArtTracker). The old code
+            // fetched art once at the first poll seeing the new
+            // title — exactly when Chromium browsers still serve
+            // the previous track's thumbnail — and never again.
+            let mut art = ArtTracker::default();
             let mut last_thumb: Option<Vec<u8>> = None;
+            let clock = std::time::Instant::now();
             loop {
                 match rx.recv_timeout(Duration::from_millis(250)) {
                     Ok(cmd) => {
+                        // v20: order sessions playing-first (current
+                        // session first among equals) so commands
+                        // and display target the same session even
+                        // when a paused app lingers in the list.
                         let mut sessions = Vec::new();
                         let mut seen: Vec<String> = Vec::new();
                         if let Ok(cur) = manager.GetCurrentSession() {
@@ -443,6 +453,13 @@ mod imp {
                                 }
                             }
                         }
+                        sessions.sort_by_key(|s| {
+                            let playing = s.GetPlaybackInfo()
+                                .and_then(|i| i.PlaybackStatus())
+                                .map(|v| v == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+                                .unwrap_or(false);
+                            !playing
+                        });
                         match cmd {
                             MediaCmd::Next | MediaCmd::Previous => {
                                 let before = snapshot(&manager);
@@ -514,22 +531,49 @@ mod imp {
                     Err(_) => {}
                 }
                 let mut st = MediaState::default();
-                if let Ok(session) = manager.GetCurrentSession() {
+                // v20 session selection: prefer a PLAYING session
+                // (the current one if it is playing); fall back to
+                // the current session, then any session. Display,
+                // art and controls must all come from this one
+                // session — mixing a paused app's session with the
+                // playing app's is how title/art can disagree.
+                let session = {
+                    let current = manager.GetCurrentSession().ok();
+                    let mut all: Vec<GlobalSystemMediaTransportControlsSession> = Vec::new();
+                    if let Ok(list) = manager.GetSessions() {
+                        for s in list { all.push(s); }
+                    }
+                    let is_playing = |s: &GlobalSystemMediaTransportControlsSession| {
+                        s.GetPlaybackInfo()
+                            .and_then(|i| i.PlaybackStatus())
+                            .map(|v| v == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
+                            .unwrap_or(false)
+                    };
+                    let current_id = current.as_ref()
+                        .and_then(|s| s.SourceAppUserModelId().ok())
+                        .map(|s| s.to_string());
+                    let playing: Vec<_> = all.iter().filter(|s| is_playing(s)).collect();
+                    if let Some(s) = playing.iter().find(|s| {
+                        s.SourceAppUserModelId().map(|v| v.to_string()).ok() == current_id
+                    }) {
+                        Some((*s).clone())
+                    } else if let Some(s) = playing.first() {
+                        Some((*s).clone())
+                    } else {
+                        current.or_else(|| all.into_iter().next())
+                    }
+                };
+                if let Some(session) = session {
                     st.has_session = true;
-                    st.source_app = session.SourceAppUserModelId()
-                        .map(|s| friendly_app(&s.to_string())).unwrap_or_default();
+                    let raw_id = session.SourceAppUserModelId()
+                        .map(|s| s.to_string()).unwrap_or_default();
+                    st.source_app = friendly_app(&raw_id);
                     if let Ok(timeline) = session.GetTimelineProperties() {
                         let pos = timeline.Position().map(|t| t.Duration as f64 / 1e7).unwrap_or(0.0);
                         let end = timeline.EndTime().map(|t| t.Duration as f64 / 1e7).unwrap_or(0.0);
                         let start = timeline.StartTime().map(|t| t.Duration as f64 / 1e7).unwrap_or(0.0);
                         if end > start {
                             st.duration_secs = end - start;
-                            // v14: report position as-is. The old
-                            // LastUpdatedTime extrapolation here
-                            // (age capped 5s) plus UI extrapolation
-                            // double-counted: bar ran ahead, froze
-                            // at the cap, then jumped. UI anchor
-                            // now owns smooth monotonic motion.
                             st.position_secs = (pos - start).clamp(0.0, st.duration_secs);
                         }
                     }
@@ -544,20 +588,45 @@ mod imp {
                         st.title = props.Title().map(|s| s.to_string()).unwrap_or_default();
                         st.artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
                         let album = props.AlbumTitle().map(|v| v.to_string()).unwrap_or_default();
-                        let key = format!("{}|{}|{}|{}", st.source_app, st.title, st.artist, album);
-                        if key != last_key {
-                            // v16: clear stale art FIRST; if the new
-                            // thumbnail fails, show placeholder, never
-                            // the previous song's art.
-                            last_key = key.clone();
+                        // Raw AUMID in the key (not the friendly
+                        // name): two browser profiles/apps that map
+                        // to the same friendly name must not share
+                        // a track identity.
+                        let key = format!("{}|{}|{}|{}", raw_id, st.title, st.artist, album);
+                        let now = clock.elapsed().as_secs_f64();
+                        if art.observe(&key, now) {
                             last_thumb = None;
-                            last_thumb = props.Thumbnail().ok().and_then(|t| read_thumbnail(&t));
                         }
-                        st.thumbnail_key = last_key.clone();
-                        st.thumbnail_png = last_thumb.clone();
+                        if art.fetch_due(now) {
+                            let generation = art.generation;
+                            art.mark_fetch(now);
+                            let fetched = props.Thumbnail().ok()
+                                .and_then(|t| read_thumbnail(&t))
+                                .filter(|bytes| image::load_from_memory(bytes).is_ok());
+                            if let Some(bytes) = fetched {
+                                // Re-read properties AFTER the fetch:
+                                // if the track moved on while the
+                                // stream was reading, discard.
+                                let key_after = session.TryGetMediaPropertiesAsync()
+                                    .and_then(|o| o.get())
+                                    .map(|p| format!("{}|{}|{}|{}",
+                                        raw_id,
+                                        p.Title().map(|s| s.to_string()).unwrap_or_default(),
+                                        p.Artist().map(|s| s.to_string()).unwrap_or_default(),
+                                        p.AlbumTitle().map(|v| v.to_string()).unwrap_or_default()))
+                                    .unwrap_or_default();
+                                if art.accept(generation, &key_after, &bytes).is_some() {
+                                    last_thumb = Some(bytes);
+                                }
+                            }
+                        }
+                        st.thumbnail_key = art.key.clone();
+                        st.thumbnail_generation = art.generation;
+                        st.thumbnail_revision = art.revision;
+                        st.thumbnail_png = if art.revision != 0 { last_thumb.clone() } else { None };
                     }
                 } else {
-                    last_key.clear();
+                    art.clear();
                     last_thumb = None;
                 }
                 if tx.send(st).is_err() { return; }
@@ -623,8 +692,28 @@ mod imp {
         if size == 0 || size > 4_000_000 { return None; }
         let input = stream.GetInputStreamAt(0).ok()?;
         let reader = DataReader::CreateDataReader(&input).ok()?;
-        wait_async(&reader.LoadAsync(size).ok()?, Duration::from_secs(2)).ok()?;
-        let mut buf = vec![0u8; size as usize];
+        // v20: LoadAsync may return fewer bytes than requested;
+        // keep loading until the whole stream is buffered (or a
+        // load makes no progress), then read exactly what is
+        // buffered. Reading `size` bytes unconditionally either
+        // failed or, worse, could surface a truncated image.
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let buffered = reader.UnconsumedBufferLength().unwrap_or(0);
+            if buffered >= size || std::time::Instant::now() >= deadline {
+                break;
+            }
+            let loaded = wait_async(
+                &reader.LoadAsync(size - buffered).ok()?,
+                Duration::from_millis(700),
+            ).ok()?;
+            if loaded == 0 {
+                break;
+            }
+        }
+        let buffered = reader.UnconsumedBufferLength().ok()?;
+        if buffered == 0 { return None; }
+        let mut buf = vec![0u8; buffered.min(size) as usize];
         reader.ReadBytes(&mut buf).ok()?;
         Some(buf)
     }
