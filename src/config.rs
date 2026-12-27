@@ -47,6 +47,8 @@ pub struct Config {
     pub mascot_idle_secs: u64,
     pub battery_peek: bool,
     pub mic_indicator: bool,
+    /// Keep message text out of the pop-up (screen sharing).
+    pub private_notifications: bool,
     /// Slide up into the top edge when idle (Notchi-style), reveal
     /// when the mouse touches the top-center edge. Default OFF
     /// (v14, user request); right-click retract always works.
@@ -91,6 +93,7 @@ impl Default for Config {
             mascot_idle_secs: 90,
             battery_peek: true,
             mic_indicator: true,
+            private_notifications: false,
             auto_hide: false,
             auto_hide_explicit: false,
             auto_hide_delay_secs: 5.0,
@@ -135,7 +138,7 @@ pub fn idle_gif_path(cfg: &Config) -> Option<PathBuf> {
 }
 
 /// Pre-rename (v18 and older, "Tony Notch") settings locations,
-/// read once on first Tiny Notch run so no settings are lost.
+/// read once on first Brim run so no settings are lost.
 fn legacy_config_paths() -> Vec<PathBuf> {
     let mut v = Vec::new();
     if let Ok(appdata) = std::env::var("APPDATA") {
