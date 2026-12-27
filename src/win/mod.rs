@@ -74,6 +74,9 @@ mod imp {
     ) {
     }
     pub fn set_start_with_windows(_: bool) {}
+    pub fn start_with_windows_enabled() -> bool {
+        false
+    }
     pub fn spawn_media(_: Sender<MediaState>, _: Receiver<MediaCmd>) {}
     pub fn spawn_notifications(_: Sender<NotifState>, _: Receiver<NotifCmd>) {}
     pub fn spawn_devices(_: Sender<Vec<DeviceItem>>, _: Receiver<DeviceCmd>) {}
