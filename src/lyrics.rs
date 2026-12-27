@@ -49,7 +49,11 @@ impl Lyrics {
 }
 
 pub fn track_key(title: &str, artist: &str) -> String {
-    format!("{}|{}", title.trim().to_lowercase(), artist.trim().to_lowercase())
+    format!(
+        "{}|{}",
+        title.trim().to_lowercase(),
+        artist.trim().to_lowercase()
+    )
 }
 
 /// Parse LRC "[mm:ss.xx] text" lines (several stamps per line
@@ -69,7 +73,10 @@ pub fn parse_lrc(s: &str) -> Vec<LyricLine> {
         }
         let text = rest.trim();
         for at_secs in stamps {
-            out.push(LyricLine { at_secs, text: text.to_string() });
+            out.push(LyricLine {
+                at_secs,
+                text: text.to_string(),
+            });
         }
     }
     out.sort_by(|a, b| a.at_secs.total_cmp(&b.at_secs));
@@ -106,7 +113,9 @@ fn strip_noise(s: &str) -> String {
     let mut rest = s;
     while let Some(i) = rest.find(['(', '[']) {
         let close = if rest.as_bytes()[i] == b'(' { ')' } else { ']' };
-        let Some(j) = rest[i..].find(close) else { break };
+        let Some(j) = rest[i..].find(close) else {
+            break;
+        };
         let inner = rest[i + 1..i + j].to_lowercase();
         out.push_str(&rest[..i]);
         if !TITLE_NOISE.iter().any(|w| inner.contains(w)) {
@@ -175,7 +184,11 @@ fn lyrics_from_json(v: &serde_json::Value, key: &str) -> Option<Lyrics> {
     if synced.is_empty() && plain.is_empty() {
         None
     } else {
-        Some(Lyrics { key: key.to_string(), synced, plain })
+        Some(Lyrics {
+            key: key.to_string(),
+            synced,
+            plain,
+        })
     }
 }
 
@@ -187,7 +200,9 @@ fn pick_hit(hits: &[serde_json::Value], duration_secs: f64, key: &str) -> Option
         duration_secs <= 1.0 || d <= 0.0 || (d - duration_secs).abs() <= 5.0
     };
     let has_synced = |h: &&serde_json::Value| {
-        h.get("syncedLyrics").and_then(|s| s.as_str()).is_some_and(|s| !s.trim().is_empty())
+        h.get("syncedLyrics")
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| !s.trim().is_empty())
     };
     hits.iter()
         .filter(close)
@@ -209,8 +224,13 @@ pub fn spawn_fetch(
 ) {
     let key = track_key(&title, &artist);
     std::thread::spawn(move || {
-        let result = fetch_blocking(&title, &artist, &album, duration_secs, &key)
-            .unwrap_or_else(|| Lyrics { key: key.clone(), ..Default::default() });
+        let result =
+            fetch_blocking(&title, &artist, &album, duration_secs, &key).unwrap_or_else(|| {
+                Lyrics {
+                    key: key.clone(),
+                    ..Default::default()
+                }
+            });
         let _ = tx.send(result);
     });
 }
@@ -274,7 +294,10 @@ fn fetch_blocking(
         }
     }
     // 2) Search by title/artist, then 3) cleaned video title.
-    for (t, a) in [(title.to_string(), artist.to_string()), clean_terms(title, artist)] {
+    for (t, a) in [
+        (title.to_string(), artist.to_string()),
+        clean_terms(title, artist),
+    ] {
         if t.is_empty() || a.is_empty() {
             continue;
         }
@@ -326,14 +349,21 @@ mod tests {
         };
         assert_eq!(l.current_next(0.5, 12.0), (None, Some("one")));
         assert_eq!(l.current_next(6.0, 12.0), (Some("two"), Some("three")));
-        let p = Lyrics { key: "k".into(), synced: vec![], plain: vec!["a".into(), "b".into()] };
+        let p = Lyrics {
+            key: "k".into(),
+            synced: vec![],
+            plain: vec!["a".into(), "b".into()],
+        };
         assert_eq!(p.current_next(8.0, 10.0), (Some("b"), None));
     }
 
     #[test]
     fn cleans_video_titles() {
         assert_eq!(
-            clean_terms("Ariana Grande - 7 rings (Official Video)", "ArianaGrandeVevo"),
+            clean_terms(
+                "Ariana Grande - 7 rings (Official Video)",
+                "ArianaGrandeVevo"
+            ),
             ("7 rings".into(), "Ariana Grande".into())
         );
         assert_eq!(
