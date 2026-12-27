@@ -49,6 +49,9 @@ fn icon_tex(ui: &egui::Ui, path: &str) -> Option<egui::TextureHandle> {
         )
     });
     if let Ok(mut g) = cache.lock() {
+        if g.len() >= 64 {
+            g.clear();
+        }
         g.insert(path.to_string(), tex.clone());
     }
     tex
@@ -71,8 +74,14 @@ fn draw_app_icon(
                 .corner_radius(radius),
         );
     } else {
-        ui.painter()
-            .rect_filled(rect, radius, accent.gamma_multiply(0.20));
+        theme::surface(
+            ui.painter(),
+            rect,
+            radius,
+            accent.gamma_multiply(0.18),
+            0.0,
+            0.0,
+        );
         let initial = name
             .chars()
             .next()
@@ -114,15 +123,22 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
     }
 
     ui.horizontal(|ui| {
-        icons::ui_icon(ui, icons::GRID, 18.0, accent);
-        ui.add_space(2.0);
+        icons::ui_icon(ui, icons::GRID, theme::ICON_LG - 1.0, accent);
+        ui.add_space(theme::SPACE_XS / 2.0);
         theme::label(ui, theme::title("Shortcuts"));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(86.0, 28.0), egui::Sense::click());
             let resp = theme::pointer(resp);
-            let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-            ui.painter()
-                .rect_filled(rect, 14.0, accent.gamma_multiply(0.22 + hover * 0.18));
+            let (hover, press) = theme::interaction(ui, &resp);
+            theme::surface(
+                ui.painter(),
+                rect,
+                theme::RADIUS_MEDIUM,
+                accent.gamma_multiply(0.20 + hover * 0.16),
+                hover,
+                press,
+            );
+            theme::focus_ring(ui.painter(), rect, theme::RADIUS_MEDIUM, &resp, accent);
             icons::draw(
                 ui.painter(),
                 egui::pos2(rect.min.x + 17.0, rect.center().y),
@@ -134,7 +150,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 egui::pos2(rect.min.x + 28.0, rect.center().y),
                 egui::Align2::LEFT_CENTER,
                 "Add app",
-                egui::FontId::proportional(12.5),
+                egui::FontId::proportional(theme::TYPE_LABEL),
                 theme::text(),
             );
             if resp.clicked() {
@@ -158,12 +174,12 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
             }
         });
     });
-    ui.add_space(4.0);
+    ui.add_space(theme::SPACE_XS);
     theme::label(
         ui,
         theme::faint("Add from installed apps, or drop .exe / .lnk here."),
     );
-    ui.add_space(8.0);
+    ui.add_space(theme::SPACE_SM);
     // Installed-apps picker panel (v16).
     let picker_open: bool = ui
         .memory(|m| m.data.get_temp(picker_open_id()))
@@ -187,12 +203,13 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 egui::vec2(ui.available_width() - 92.0, 32.0),
                 egui::Sense::hover(),
             );
-            ui.painter().rect_filled(srect, 16.0, theme::card());
-            ui.painter().rect_stroke(
+            theme::surface(
+                ui.painter(),
                 srect,
-                16.0,
-                egui::Stroke::new(1.0_f32, theme::border()),
-                egui::StrokeKind::Inside,
+                theme::RADIUS_LARGE,
+                theme::card(),
+                0.0,
+                0.0,
             );
             icons::draw(
                 ui.painter(),
@@ -206,20 +223,37 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                     egui::pos2(srect.min.x + 28.0, srect.min.y + 4.0),
                     egui::vec2(srect.width() - 36.0, 24.0),
                 )));
-            child.add_sized(
+            let search_resp = child.add_sized(
                 [srect.width() - 36.0, 24.0],
                 egui::TextEdit::singleline(&mut search)
                     .hint_text("Search installed apps…")
                     .frame(false),
             );
+            if search_resp.has_focus() {
+                ui.painter().rect_stroke(
+                    srect,
+                    theme::RADIUS_LARGE,
+                    egui::Stroke::new(theme::BORDER_W, accent.gamma_multiply(0.7)),
+                    egui::StrokeKind::Inside,
+                );
+            }
             let (rect, resp) = ui.allocate_exact_size(egui::vec2(84.0, 30.0), egui::Sense::click());
             let resp = theme::pointer(resp);
-            ui.painter().rect_filled(rect, 15.0, theme::card_hover());
+            let (hover, press) = theme::interaction(ui, &resp);
+            theme::surface(
+                ui.painter(),
+                rect,
+                15.0,
+                theme::card_hover().gamma_multiply(0.65 + hover * 0.55),
+                hover,
+                press,
+            );
+            theme::focus_ring(ui.painter(), rect, 15.0, &resp, accent);
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
                 "Browse…",
-                egui::FontId::proportional(12.5),
+                egui::FontId::proportional(theme::TYPE_LABEL),
                 theme::text(),
             );
             if resp.clicked() {
@@ -234,7 +268,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
             }
         });
         ui.memory_mut(|m| m.data.insert_temp(search_id(), search.clone()));
-        ui.add_space(6.0);
+        ui.add_space(theme::SPACE_SM - 2.0);
         let q = search.to_lowercase();
         egui::ScrollArea::vertical()
             .max_height(ui.available_height())
@@ -252,30 +286,45 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                         egui::vec2(ui.available_width(), 40.0),
                         egui::Sense::click(),
                     );
-                    let resp = theme::pointer(resp);
-                    let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-                    ui.painter().rect_filled(
+                    let resp = if added { resp } else { theme::pointer(resp) };
+                    let (hover, press) = theme::interaction(ui, &resp);
+                    let hover = if added { 0.0 } else { hover };
+                    theme::surface(
+                        ui.painter(),
                         rect,
-                        12.0,
-                        theme::card().gamma_multiply(1.0 + hover * 0.9),
+                        theme::RADIUS_MEDIUM - 2.0,
+                        theme::card().lerp_to_gamma(theme::card_hover(), hover),
+                        hover,
+                        if added { 0.0 } else { press },
+                    );
+                    theme::focus_ring(
+                        ui.painter(),
+                        rect,
+                        theme::RADIUS_MEDIUM - 2.0,
+                        &resp,
+                        accent,
                     );
                     let av = egui::Rect::from_center_size(
                         egui::pos2(rect.min.x + 26.0, rect.center().y),
                         egui::vec2(32.0, 32.0),
                     );
-                    draw_app_icon(ui, av, path, name, accent, 9.0);
+                    draw_app_icon(ui, av, path, name, accent, theme::RADIUS_SMALL - 1.0);
                     ui.painter().text(
                         egui::pos2(rect.min.x + 52.0, rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         crate::arabic::shape(name),
                         egui::FontId::proportional(13.5),
-                        theme::text(),
+                        if added {
+                            theme::text_dim()
+                        } else {
+                            theme::text()
+                        },
                     );
                     ui.painter().text(
                         egui::pos2(rect.max.x - 14.0, rect.center().y),
                         egui::Align2::RIGHT_CENTER,
                         if added { "Added ✓" } else { "+ Add" },
-                        egui::FontId::proportional(12.0),
+                        egui::FontId::proportional(theme::TYPE_DIM),
                         if added { theme::text_faint() } else { accent },
                     );
                     if resp.clicked() && !added {
@@ -326,24 +375,22 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                         let (rect, resp) =
                             ui.allocate_exact_size(egui::vec2(tile_w, 84.0), egui::Sense::click());
                         let resp = theme::pointer(resp);
-                        let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-                        ui.painter().rect_filled(
+                        let (hover, press) = theme::interaction(ui, &resp);
+                        theme::surface(
+                            ui.painter(),
                             rect,
-                            16.0,
-                            theme::card().gamma_multiply(1.0 + hover * 0.9),
+                            theme::RADIUS_LARGE,
+                            theme::card().lerp_to_gamma(theme::card_hover(), hover),
+                            hover,
+                            press,
                         );
-                        ui.painter().rect_stroke(
-                            rect,
-                            16.0,
-                            egui::Stroke::new(1.0_f32, theme::border()),
-                            egui::StrokeKind::Inside,
-                        );
+                        theme::focus_ring(ui.painter(), rect, theme::RADIUS_LARGE, &resp, accent);
                         // Initial-letter avatar.
                         let av = egui::Rect::from_center_size(
                             egui::pos2(rect.center().x, rect.min.y + 30.0),
                             egui::vec2(42.0, 42.0),
                         );
-                        draw_app_icon(ui, av, path, &name, accent, 12.0);
+                        draw_app_icon(ui, av, path, &name, accent, theme::RADIUS_MEDIUM - 2.0);
                         // Name, one cropped line.
                         let mut name_ui = ui.new_child(
                             egui::UiBuilder::new()
@@ -356,7 +403,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                         theme::one_line(
                             &mut name_ui,
                             egui::RichText::new(crate::arabic::shape(&name))
-                                .size(11.5)
+                                .size(theme::TYPE_CAPTION)
                                 .color(theme::text()),
                             tile_w - 8.0,
                         );
@@ -367,11 +414,12 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                         );
                         let x_resp = ui.interact(x_rect, resp.id.with("x"), egui::Sense::click());
                         let x_resp = theme::pointer(x_resp);
-                        if x_resp.hovered() {
+                        let (x_hover, x_press) = theme::interaction(ui, &x_resp);
+                        if x_hover > 0.01 {
                             ui.painter().circle_filled(
                                 x_rect.center(),
-                                9.0,
-                                egui::Color32::from_rgba_unmultiplied(255, 69, 58, 80),
+                                9.0 - x_press * 1.0,
+                                theme::danger().gamma_multiply(0.32 * x_hover),
                             );
                         }
                         icons::draw(
@@ -379,7 +427,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                             x_rect.center(),
                             icons::CLOSE,
                             10.0,
-                            theme::text_dim(),
+                            theme::text_dim().lerp_to_gamma(theme::danger_soft(), x_hover),
                         );
                         if x_resp.clicked() {
                             remove = Some(idx);
@@ -389,7 +437,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                         ui.add_space(0.0);
                     }
                 });
-                ui.add_space(10.0);
+                ui.add_space(theme::SPACE_SM + 2.0);
             }
         });
     if let Some(idx) = remove {

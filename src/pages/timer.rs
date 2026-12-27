@@ -248,29 +248,33 @@ pub fn ui(
                     ui.horizontal(|ui| {
                         let total_w = 44.0 + 90.0 + 44.0 + 12.0;
                         ui.add_space(((ui.available_width() - total_w) / 2.0).max(0.0));
-                        if step_button(ui, "−", accent) && cfg.timer_minutes > 1 {
+                        if step_button(ui, "−", accent, cfg.timer_minutes > 1)
+                            && cfg.timer_minutes > 1
+                        {
                             cfg.timer_minutes -= 1;
                             changed = true;
                             timer.arm(Duration::from_secs(cfg.timer_minutes as u64 * 60), false);
                         }
-                        ui.add_space(6.0);
+                        ui.add_space(theme::SPACE_SM - 2.0);
                         ui.add_sized(
                             [90.0, 32.0],
                             egui::Label::new(
                                 egui::RichText::new(format!("{} min", cfg.timer_minutes))
-                                    .size(14.0)
+                                    .size(theme::TYPE_BODY + 1.0)
                                     .strong()
                                     .color(theme::text()),
                             )
                             .selectable(false),
                         );
-                        if step_button(ui, "+", accent) && cfg.timer_minutes < 480 {
+                        if step_button(ui, "+", accent, cfg.timer_minutes < 480)
+                            && cfg.timer_minutes < 480
+                        {
                             cfg.timer_minutes += 1;
                             changed = true;
                             timer.arm(Duration::from_secs(cfg.timer_minutes as u64 * 60), false);
                         }
                     });
-                    ui.add_space(10.0);
+                    ui.add_space(theme::SPACE_SM + 2.0);
                     countdown_controls(ui, timer, accent);
                 }
                 TimerTab::Pomodoro => {
@@ -283,7 +287,7 @@ pub fn ui(
                         theme::label(
                             ui,
                             egui::RichText::new(if timer.break_phase { "Break" } else { "Focus" })
-                                .size(13.0)
+                                .size(theme::TYPE_BODY)
                                 .strong()
                                 .color(accent),
                         );
@@ -305,7 +309,7 @@ pub fn ui(
                             }
                         }
                     });
-                    ui.add_space(10.0);
+                    ui.add_space(theme::SPACE_SM + 2.0);
                     countdown_controls(ui, timer, accent);
                 }
                 TimerTab::Stopwatch => {
@@ -318,7 +322,7 @@ pub fn ui(
                                 .color(theme::text()),
                         );
                     });
-                    ui.add_space(10.0);
+                    ui.add_space(theme::SPACE_SM + 2.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 10.0;
                         let total_w = 130.0 + 100.0 + 100.0 + 20.0;
@@ -337,19 +341,23 @@ pub fn ui(
                                 timer.sw_started = Some(Instant::now());
                             }
                         }
-                        if secondary_button(ui, "Lap", 100.0) {
-                            if timer.sw_elapsed > Duration::ZERO || running {
-                                timer.laps.push(timer.stopwatch_elapsed());
-                            }
+                        if secondary_button(
+                            ui,
+                            "Lap",
+                            100.0,
+                            timer.sw_elapsed > Duration::ZERO || running,
+                        ) && (timer.sw_elapsed > Duration::ZERO || running)
+                        {
+                            timer.laps.push(timer.stopwatch_elapsed());
                         }
-                        if secondary_button(ui, "Reset", 100.0) {
+                        if secondary_button(ui, "Reset", 100.0, true) {
                             timer.sw_started = None;
                             timer.sw_elapsed = Duration::ZERO;
                             timer.laps.clear();
                         }
                     });
                     if !timer.laps.is_empty() {
-                        ui.add_space(10.0);
+                        ui.add_space(theme::SPACE_SM + 2.0);
                         theme::card_frame().show(ui, |ui| {
                             for (i, lap) in timer.laps.iter().enumerate().rev().take(6) {
                                 ui.horizontal(|ui| {
@@ -361,6 +369,7 @@ pub fn ui(
                                         },
                                     );
                                 });
+                                ui.add_space(theme::SPACE_XS / 2.0);
                             }
                         });
                     }
@@ -375,7 +384,7 @@ pub fn ui(
                     }
                 });
             });
-            ui.add_space(6.0);
+            ui.add_space(theme::SPACE_SM - 2.0);
         });
     if timer.any_running() {
         ui.ctx().request_repaint_after(Duration::from_millis(100));
@@ -409,7 +418,7 @@ fn progress(ui: &mut egui::Ui, timer: &TimerState, accent: egui::Color32) {
         ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
         let (rect, _) = ui.allocate_exact_size(egui::vec2(w, 5.0), egui::Sense::hover());
         ui.painter()
-            .rect_filled(rect, 2.5, egui::Color32::from_white_alpha(28));
+            .rect_filled(rect, 2.5, theme::text_faint().gamma_multiply(0.35));
         let mut fill = rect;
         fill.set_width(rect.width() * frac);
         if fill.width() > 1.0 {
@@ -427,7 +436,7 @@ fn countdown_controls(ui: &mut egui::Ui, timer: &mut TimerState, accent: egui::C
         if primary_button(ui, if running { "Pause" } else { "Start" }, 150.0, accent) {
             timer.start_pause_countdown();
         }
-        if secondary_button(ui, "Reset", 110.0) {
+        if secondary_button(ui, "Reset", 110.0, true) {
             timer.reset_countdown();
         }
     });
@@ -436,78 +445,116 @@ fn countdown_controls(ui: &mut egui::Ui, timer: &mut TimerState, accent: egui::C
 fn chip(ui: &mut egui::Ui, label: &str, selected: bool, w: f32, accent: egui::Color32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
     let resp = theme::pointer(resp);
-    let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-    ui.painter().rect_filled(
+    let (hover, press) = theme::interaction(ui, &resp);
+    theme::surface(
+        ui.painter(),
         rect,
         15.0,
         if selected {
-            accent.gamma_multiply(0.28)
+            accent.gamma_multiply(0.26 + hover * 0.08)
         } else {
-            theme::card().gamma_multiply(0.5 + hover * 0.9)
+            theme::card().gamma_multiply(0.55 + hover * 0.85)
         },
+        hover,
+        press,
     );
+    if selected {
+        ui.painter().rect_stroke(
+            rect.shrink(press * 0.5),
+            15.0,
+            egui::Stroke::new(theme::BORDER_W, accent.gamma_multiply(0.55)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    theme::focus_ring(ui.painter(), rect, 15.0, &resp, accent);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::proportional(12.5),
-        if selected { accent } else { theme::text_dim() },
+        egui::FontId::proportional(theme::TYPE_LABEL),
+        if selected {
+            accent
+        } else {
+            theme::text_dim().lerp_to_gamma(theme::text(), hover)
+        },
     );
     resp.clicked()
 }
 
-fn step_button(ui: &mut egui::Ui, label: &str, accent: egui::Color32) -> bool {
+fn step_button(ui: &mut egui::Ui, label: &str, accent: egui::Color32, enabled: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(44.0, 32.0), egui::Sense::click());
-    let resp = theme::pointer(resp);
-    let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-    ui.painter().rect_filled(
+    let resp = if enabled { theme::pointer(resp) } else { resp };
+    let (hover, press) = theme::interaction(ui, &resp);
+    theme::surface(
+        ui.painter(),
         rect,
-        16.0,
-        theme::card_hover().gamma_multiply(0.6 + hover * 0.7),
+        theme::RADIUS_LARGE,
+        theme::card_hover().gamma_multiply(if enabled { 0.6 + hover * 0.6 } else { 0.35 }),
+        hover,
+        press,
     );
+    theme::focus_ring(ui.painter(), rect, theme::RADIUS_LARGE, &resp, accent);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
         egui::FontId::proportional(17.0),
-        accent,
+        if enabled {
+            accent
+        } else {
+            theme::text_faint().gamma_multiply(0.6)
+        },
     );
-    resp.clicked()
+    enabled && resp.clicked()
 }
 
 fn primary_button(ui: &mut egui::Ui, label: &str, w: f32, accent: egui::Color32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 42.0), egui::Sense::click());
     let resp = theme::pointer(resp);
-    let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-    ui.painter()
-        .rect_filled(rect, 21.0, accent.gamma_multiply(0.88 + hover * 0.12));
+    let (hover, press) = theme::interaction(ui, &resp);
+    theme::surface(
+        ui.painter(),
+        rect,
+        21.0,
+        accent.gamma_multiply(0.94 + hover * 0.10 - press * 0.06),
+        hover,
+        press,
+    );
+    theme::focus_ring(ui.painter(), rect, 21.0, &resp, accent);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
         egui::FontId::proportional(14.5),
-        egui::Color32::from_rgb(8, 20, 28),
+        theme::on_accent(accent),
     );
     resp.clicked()
 }
 
-fn secondary_button(ui: &mut egui::Ui, label: &str, w: f32) -> bool {
+fn secondary_button(ui: &mut egui::Ui, label: &str, w: f32, enabled: bool) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 42.0), egui::Sense::click());
-    let resp = theme::pointer(resp);
-    let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-    ui.painter().rect_filled(
+    let resp = if enabled { theme::pointer(resp) } else { resp };
+    let (hover, press) = theme::interaction(ui, &resp);
+    theme::surface(
+        ui.painter(),
         rect,
         21.0,
-        theme::card_hover().gamma_multiply(0.6 + hover * 0.7),
+        theme::card_hover().gamma_multiply(if enabled { 0.6 + hover * 0.6 } else { 0.35 }),
+        hover,
+        press,
     );
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
         egui::FontId::proportional(14.0),
-        theme::text(),
+        if enabled {
+            theme::text()
+        } else {
+            theme::text_faint().gamma_multiply(0.7)
+        },
     );
-    resp.clicked()
+    enabled && resp.clicked()
 }
 
 #[allow(dead_code)]

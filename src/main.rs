@@ -46,7 +46,10 @@ fn main() -> eframe::Result {
     // jank). Clicks outside the pill pass through via
     // WS_EX_TRANSPARENT toggling + a pill-shaped window region
     // (v10; see win::update_click_through).
-    let screen_pts = win::screen_width() as f32 / win::dpi_scale();
+    // Initial placement on the primary display; app.rs
+    // re-centers on display/DPI change after startup
+    // (audit W-1/W-2), so this only needs to be right once.
+    let screen_pts = win::screen_width() as f32 / win::dpi_scale().max(0.5);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Tiny Notch")
@@ -67,7 +70,7 @@ fn main() -> eframe::Result {
             .with_visible(false),
         ..Default::default()
     };
-    eframe::run_native(
+    let result = eframe::run_native(
         "Tiny Notch",
         options,
         Box::new(|cc| {
@@ -100,7 +103,15 @@ fn main() -> eframe::Result {
                 o.feathering_size_in_pixels = 1.0;
             });
             fonts::install(&cc.egui_ctx);
-            Ok(Box::new(app::NotchApp::new()))
+            // Context clone lets worker-channel forwarders and
+            // the cursor watcher wake the UI on real events,
+            // so collapsed idle need not repaint to poll.
+            Ok(Box::new(app::NotchApp::new(cc.egui_ctx.clone())))
         }),
-    )
+    );
+    // Config is flushed in NotchApp::on_exit / tray Quit
+    // (audit R-5); this only records that the event loop
+    // actually returned instead of the process vanishing.
+    log::info("Tiny Notch exiting");
+    result
 }

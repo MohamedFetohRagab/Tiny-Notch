@@ -24,14 +24,32 @@ pub fn ui(ui: &mut egui::Ui, devices: &[DeviceItem], accent: egui::Color32) {
                     ui.horizontal(|ui| {
                         let (rect, _) =
                             ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
-                        ui.painter()
-                            .rect_filled(rect, 12.0, accent.gamma_multiply(0.18));
+                        theme::surface(
+                            ui.painter(),
+                            rect,
+                            theme::RADIUS_MEDIUM - 2.0,
+                            accent.gamma_multiply(0.16),
+                            0.0,
+                            0.0,
+                        );
                         icons::draw(ui.painter(), rect.center(), icons::HEADPHONE, 20.0, accent);
                         ui.add_space(theme::SPACE_XS);
                         ui.vertical(|ui| {
-                            theme::label(ui, egui::RichText::new(&d.name).size(15.0).strong());
+                            theme::one_line(
+                                ui,
+                                egui::RichText::new(crate::arabic::shape(&d.name))
+                                    .size(15.0)
+                                    .strong()
+                                    .color(theme::text()),
+                                190.0,
+                            );
                             ui.horizontal(|ui| {
-                                icons::ui_icon(ui, icons::BLUETOOTH, 13.0, theme::text_faint());
+                                icons::ui_icon(
+                                    ui,
+                                    icons::BLUETOOTH,
+                                    theme::ICON_SM - 1.0,
+                                    theme::text_faint(),
+                                );
                                 theme::label(ui, theme::faint(&d.kind));
                             });
                         });
@@ -53,24 +71,36 @@ pub fn ui(ui: &mut egui::Ui, devices: &[DeviceItem], accent: egui::Color32) {
                                         egui::vec2(64.0, 10.0),
                                         egui::Sense::hover(),
                                     );
-                                    ui.painter().rect_filled(rect, 5.0, theme::card_hover());
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        5.0,
+                                        theme::text_faint().gamma_multiply(0.35),
+                                    );
                                     let mut fill = rect;
-                                    fill.set_width(rect.width() * pct as f32 / 100.0);
-                                    ui.painter().rect_filled(fill, 5.0, accent);
+                                    fill.set_width((rect.width() * pct as f32 / 100.0).max(10.0));
+                                    ui.painter().rect_filled(
+                                        fill,
+                                        5.0,
+                                        if pct <= 20 {
+                                            theme::danger_soft()
+                                        } else {
+                                            accent
+                                        },
+                                    );
                                 }
                                 None => {
                                     theme::label(
                                         ui,
                                         egui::RichText::new("battery not reported")
-                                            .size(11.0)
-                                            .weak(),
+                                            .size(theme::TYPE_FAINT)
+                                            .color(theme::text_faint()),
                                     );
                                 }
                             }
                         });
                     });
                 });
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_SM - 2.0);
             }
         });
 }

@@ -5,86 +5,16 @@ use crate::state::*;
 use crate::theme;
 use crate::win;
 use eframe::egui;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-enum Peek {
-    Notification {
-        app: String,
-        title: String,
-        body: String,
-        app_id: String,
-    },
-    Volume {
-        level: f32,
-        muted: bool,
-    },
-    Brightness {
-        level: f32,
-    },
-    Text {
-        icon: crate::icons::Icon,
-        text: String,
-    },
-    Battery {
-        percent: Option<u8>,
-        charging: bool,
-        low: bool,
-    },
-    Water,
-    /// Timer/pomodoro finished. Own variant (not Text) so a
-    /// disabled Timer page can gate it (27 Dec).
-    Timer {
-        text: String,
-    },
-}
-
-impl Peek {
-    fn is_hud(&self) -> bool {
-        matches!(
-            self,
-            Peek::Volume { .. } | Peek::Brightness { .. } | Peek::Text { .. } | Peek::Timer { .. }
-        )
-    }
-}
-
-/// Damped spring (semi-implicit Euler, sub-stepped) — the motion model
-/// behind the Dynamic-Island feel: slight overshoot growing, near-
-/// critical damping shrinking so the pill never squashes.
-/// Spring model + tuning adopted from Notchi (MIT, see README
-/// attribution): bouncy outline springs, critically damped
-/// content opacity, momentum kept when targets change mid-flight.
-#[derive(Clone, Copy)]
-struct Spring {
-    x: f32,
-    v: f32,
-}
-impl Spring {
-    fn new(x: f32) -> Self {
-        Self { x, v: 0.0 }
-    }
-    fn step(&mut self, target: f32, stiffness: f32, damping: f32, dt: f32) {
-        // Fixed 1/240 sub-steps (Notchi's spring integrator):
-        // identical motion at 60/120/144Hz, stable on dt spikes.
-        let mut remaining = dt.clamp(0.0, 0.1);
-        const H: f32 = 1.0 / 240.0;
-        while remaining > 0.0 {
-            let h = remaining.min(H);
-            let a = stiffness * (target - self.x) - damping * self.v;
-            self.v += a * h;
-            self.x += self.v * h;
-            remaining -= h;
-        }
-        if (self.x - target).abs() < 0.05 && self.v.abs() < 0.5 {
-            self.x = target;
-            self.v = 0.0;
-        }
-    }
-    fn settled(&self, target: f32) -> bool {
-        (self.x - target).abs() < 0.05 && self.v.abs() < 0.5
-    }
-}
+mod animation;
+mod peeks;
+mod pill;
+use animation::Spring;
+use peeks::Peek;
+use pill::{draw_pill, shoulder_w};
 
 pub struct NotchApp {
     cfg: Config,
@@ -124,7 +54,6 @@ pub struct NotchApp {
     devices_cmd: Sender<DeviceCmd>,
     devices_fast: bool,
     dismissed_notif_ids: HashSet<u32>,
-    prev_expanded: bool,
     /// Notchi fade delay: new content starts appearing 30ms
     /// (grow) / 50ms (shrink) after the outline starts moving.
     content_fade_at: Option<Instant>,
@@ -132,6 +61,9 @@ pub struct NotchApp {
     sys_rx: Receiver<SysEvent>,
     tray_rx: Receiver<TrayCmd>,
     notif_icon_tex: HashMap<String, egui::TextureHandle>,
+    /// Insertion order for the bounded notification-icon
+    /// cache (audit P-1: was unbounded per app name).
+    notif_icon_order: VecDeque<String>,
     water: WaterState,
     timer: TimerState,
     shelf: pages::shelf::ShelfState,
@@ -160,25 +92,108 @@ pub struct NotchApp {
     last_activity: Instant,
     /// Main window HWND (Windows), for click-through toggling.
     hwnd_raw: isize,
+    /// Last system-poll gates sent to win::set_system_gates
+    /// (volume, battery); sentinel (true, true) = defaults,
+    /// so the first frame applies the saved config.
+    sys_gates: (bool, bool),
+    /// Display-change generation last re-centered for
+    /// (audit W-1/W-2; Windows only, inert elsewhere).
+    display_gen_handled: u64,
+    /// Fallback display-metrics check (in case a change
+    /// delivered no message and the watcher missed it).
+    last_display_check: Instant,
+    display_sig: (i32, i32, i32),
+}
+
+/// Wake-on-event channel forwarder (audit P-2). Worker
+/// threads send on mpsc channels the UI only drains during a
+/// repaint; without a wake, collapsed idle would have to
+/// repaint at poll cadence just to notice peeks. A forwarder
+/// thread per channel blocks on recv (zero CPU idle),
+/// forwards, and requests a repaint — but only when the
+/// message's signature changed, so periodic identical
+/// snapshots (notification fallback poll ~1.2s, devices
+/// background poll 15s) do not wake the UI. `None` signature
+/// means always wake (rare, user-visible events). Media is
+/// deliberately NOT forwarded: that thread sends a snapshot
+/// every 250ms unconditionally, which would defeat idle
+/// entirely; collapsed music state refreshes on the 1s tick
+/// and beats cadence instead.
+fn wake_on<T, S>(
+    rx: Receiver<T>,
+    ctx: egui::Context,
+    signature: impl Fn(&T) -> Option<S> + Send + 'static,
+) -> Receiver<T>
+where
+    T: Send + 'static,
+    S: PartialEq + Send + 'static,
+{
+    let (tx, out_rx) = channel();
+    std::thread::spawn(move || {
+        let mut last: Option<S> = None;
+        while let Ok(msg) = rx.recv() {
+            let sig = signature(&msg);
+            let wake = match &sig {
+                None => true,
+                Some(s) => last.as_ref() != Some(s),
+            };
+            if sig.is_some() {
+                last = sig;
+            }
+            if tx.send(msg).is_err() {
+                return;
+            }
+            if wake {
+                ctx.request_repaint();
+            }
+        }
+    });
+    out_rx
 }
 
 impl NotchApp {
-    pub fn new() -> Self {
+    pub fn new(ctx: egui::Context) -> Self {
         let cfg = Config::load();
         let (media_tx, media_rx) = channel();
         let (media_cmd, media_cmd_rx) = channel();
         win::spawn_media(media_tx, media_cmd_rx);
         let (lyrics_tx, lyrics_rx) = channel();
+        let lyrics_rx = wake_on(lyrics_rx, ctx.clone(), |_| None::<()>);
         let (notif_tx, notif_rx) = channel();
         let (notif_cmd, notif_cmd_rx) = channel();
         win::spawn_notifications(notif_tx, notif_cmd_rx);
+        let notif_rx = wake_on(notif_rx, ctx.clone(), |n: &NotifState| {
+            // Signature over everything the UI shows; the
+            // fallback poll re-sends identical state ~1.2s.
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            n.access_allowed.hash(&mut h);
+            n.access_checked.hash(&mut h);
+            n.diagnostic.hash(&mut h);
+            for i in &n.items {
+                i.id.hash(&mut h);
+                i.app.hash(&mut h);
+                i.title.hash(&mut h);
+                i.body.hash(&mut h);
+            }
+            Some(h.finish())
+        });
         let (devices_tx, devices_rx) = channel();
         let (devices_cmd, devices_cmd_rx) = channel();
         win::spawn_devices(devices_tx, devices_cmd_rx);
+        let devices_rx = wake_on(devices_rx, ctx.clone(), |d: &Vec<DeviceItem>| {
+            Some(
+                d.iter()
+                    .map(|i| (i.name.clone(), i.kind.clone(), i.battery))
+                    .collect::<Vec<_>>(),
+            )
+        });
         let (sys_tx, sys_rx) = channel();
         win::spawn_system(sys_tx);
+        let sys_rx = wake_on(sys_rx, ctx.clone(), |_| None::<()>);
         let (tray_tx, tray_rx) = channel();
         win::spawn_tray(tray_tx);
+        let tray_rx = wake_on(tray_rx, ctx, |_| None::<()>);
         let water = WaterState::new(&cfg);
         let timer = TimerState::new(&cfg);
         Self {
@@ -217,12 +232,12 @@ impl NotchApp {
             devices_cmd,
             devices_fast: false,
             dismissed_notif_ids: HashSet::new(),
-            prev_expanded: false,
             content_fade_at: None,
             prev_content_target: 0.0,
             sys_rx,
             tray_rx,
             notif_icon_tex: HashMap::new(),
+            notif_icon_order: VecDeque::new(),
             water,
             timer,
             shelf: pages::shelf::ShelfState::default(),
@@ -243,6 +258,14 @@ impl NotchApp {
             revealed: true,
             last_activity: Instant::now(),
             hwnd_raw: 0,
+            sys_gates: (true, true),
+            display_gen_handled: 0,
+            last_display_check: Instant::now(),
+            display_sig: (
+                win::screen_width(),
+                win::screen_height(),
+                (win::dpi_scale() * 1000.0) as i32,
+            ),
         }
     }
 
@@ -311,7 +334,15 @@ impl NotchApp {
     }
 
     fn drain_channels(&mut self, ctx: &egui::Context) {
-        while let Ok(mut m) = self.media_rx.try_recv() {
+        // Coalesce snapshot channels to the latest message:
+        // media sends every 250ms, so at idle cadence several
+        // snapshots queue up; only the newest can be shown,
+        // and decoding/checking the stale ones is wasted work.
+        let mut latest_media = None;
+        while let Ok(m) = self.media_rx.try_recv() {
+            latest_media = Some(m);
+        }
+        if let Some(mut m) = latest_media {
             m.received_at = Some(Instant::now());
             // v20 art sync: track identity is (key, generation);
             // picture identity adds the content revision. On a
@@ -329,16 +360,32 @@ impl NotchApp {
                 self.thumb_tex = None;
             }
             if m.thumbnail_revision != self.thumb_revision {
-                self.thumb_revision = m.thumbnail_revision;
-                self.art_tint = m.thumbnail_png.as_ref().and_then(|b| dominant_color(b));
-                self.thumb_tex = m
-                    .thumbnail_png
-                    .as_ref()
-                    .and_then(|bytes| decode_texture_square(ctx, bytes, "media-thumb"));
+                if self.cfg.show_music {
+                    self.thumb_revision = m.thumbnail_revision;
+                    self.art_tint = m.thumbnail_png.as_ref().and_then(|b| dominant_color(b));
+                    self.thumb_tex = m
+                        .thumbnail_png
+                        .as_ref()
+                        .and_then(|bytes| decode_texture_square(ctx, bytes, "media-thumb"));
+                } else {
+                    // Music page disabled (audit R-4): no art
+                    // decode/tint work. Revision stays 0 so
+                    // re-enabling decodes the current art on
+                    // the next snapshot instead of showing a
+                    // cleared texture until the track changes.
+                    self.thumb_revision = 0;
+                    self.thumb_tex = None;
+                    self.art_tint = None;
+                }
             }
             if m.thumbnail_revision == 0 {
                 self.art_tint = None;
             }
+            // The texture is decoded; retaining the PNG bytes
+            // in state only duplicates memory (audit P-1).
+            // The media thread re-sends bytes with each
+            // snapshot, so nothing needs the stored copy.
+            m.thumbnail_png = None;
             // v21 lyrics: fetch once per track when enabled.
             let key = crate::lyrics::track_key(&m.title, &m.artist);
             if self.cfg.show_music
@@ -362,7 +409,11 @@ impl NotchApp {
             }
             self.media = m;
         }
-        while let Ok(mut n) = self.notif_rx.try_recv() {
+        let mut latest_notifs = None;
+        while let Ok(n) = self.notif_rx.try_recv() {
+            latest_notifs = Some(n);
+        }
+        if let Some(mut n) = latest_notifs {
             // Suppress ids dismissed in the notch whose removal a
             // poll already in flight has not seen yet. v14: prune
             // dismissed ids once a poll no longer contains them —
@@ -374,14 +425,34 @@ impl NotchApp {
                 .retain(|i| !self.dismissed_notif_ids.contains(&i.id));
             // Decode app logos FIRST, so a fresh notification's peek
             // already has the real icon (e.g. WhatsApp) in its peek.
-            for item in &n.items {
-                if !self.notif_icon_tex.contains_key(&item.app) {
-                    if let Some(bytes) = &item.icon_png {
-                        if let Some(tex) = decode_texture(ctx, bytes, "notif-app-icon") {
-                            self.notif_icon_tex.insert(item.app.clone(), tex);
+            // Skipped entirely while the page is disabled
+            // (audit R-4); known/primed tracking below still
+            // runs so re-enabling never peeks stale items.
+            if self.cfg.show_notifications {
+                for item in &n.items {
+                    if !self.notif_icon_tex.contains_key(&item.app) {
+                        if let Some(bytes) = &item.icon_png {
+                            if let Some(tex) = decode_texture(ctx, bytes, "notif-app-icon", 128) {
+                                self.notif_icon_tex.insert(item.app.clone(), tex);
+                                self.notif_icon_order.push_back(item.app.clone());
+                            }
                         }
                     }
                 }
+                // Bound the icon cache (audit P-1): at most 32
+                // app textures, evicting oldest apps not in
+                // the current list first. An evicted app still
+                // in the list re-decodes on the next poll,
+                // which re-sends its icon bytes.
+                let protected: HashSet<String> = n.items.iter().map(|i| i.app.clone()).collect();
+                for key in evict_to_cap(&mut self.notif_icon_order, 32, &protected) {
+                    self.notif_icon_tex.remove(&key);
+                }
+            }
+            // Icon bytes are decoded (or page disabled); do
+            // not retain a PNG copy per stored notification.
+            for item in &mut n.items {
+                item.icon_png = None;
             }
             if self.notifs_primed {
                 let fresh_ids = fresh_notif_ids(&self.known_notif_ids, &n.items);
@@ -423,6 +494,8 @@ impl NotchApp {
         while let Ok(d) = self.devices_rx.try_recv() {
             self.devices = d;
         }
+        // (Assignment in the loop already keeps only the
+        // latest device snapshot.)
         while let Ok(ev) = self.sys_rx.try_recv() {
             match ev {
                 SysEvent::Volume { level, muted } => {
@@ -504,6 +577,11 @@ impl NotchApp {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(!self.hidden));
                 }
                 TrayCmd::Quit => {
+                    // Explicit shutdown flush (audit R-5):
+                    // persist before closing, not only in
+                    // on_exit, so Quit is safe even if the
+                    // close path changes.
+                    self.cfg.flush();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
@@ -594,13 +672,35 @@ fn decode_texture_square(
     let x = (img.width() - side) / 2;
     let y = (img.height() - side) / 2;
     let cropped = image::imageops::crop_imm(&img, x, y, side, side).to_image();
-    let size = [side as usize, side as usize];
+    // Bound texture memory (audit P-1): album art can arrive
+    // at 1000px+ but is displayed at ~64pt; 256px covers
+    // 200% DPI with headroom and caps one texture at 256KB.
+    let cropped = if side > 256 {
+        image::imageops::thumbnail(&cropped, 256, 256)
+    } else {
+        cropped
+    };
+    let size = [cropped.width() as usize, cropped.height() as usize];
     let color = egui::ColorImage::from_rgba_unmultiplied(size, cropped.as_raw());
     Some(ctx.load_texture(name, color, egui::TextureOptions::LINEAR))
 }
 
-fn decode_texture(ctx: &egui::Context, bytes: &[u8], name: &str) -> Option<egui::TextureHandle> {
+/// Decode with a maximum dimension bound (audit P-1):
+/// notification logos display at 36pt, the mascot at 22pt;
+/// oversized sources are thumbnailed instead of uploading a
+/// full-size texture per app.
+fn decode_texture(
+    ctx: &egui::Context,
+    bytes: &[u8],
+    name: &str,
+    max_dim: u32,
+) -> Option<egui::TextureHandle> {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let img = if img.width() > max_dim || img.height() > max_dim {
+        image::imageops::thumbnail(&img, max_dim, max_dim)
+    } else {
+        img
+    };
     let size = [img.width() as usize, img.height() as usize];
     let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
     Some(ctx.load_texture(name, color, egui::TextureOptions::LINEAR))
@@ -609,6 +709,15 @@ fn decode_texture(ctx: &egui::Context, bytes: &[u8], name: &str) -> Option<egui:
 impl eframe::App for NotchApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         [0.0, 0.0, 0.0, 0.0]
+    }
+
+    /// Explicit shutdown (audit R-5): flush config on every
+    /// exit path (tray Quit also flushes before Close).
+    /// Worker threads are process-lifetime by design and die
+    /// with the process; tray-icon/overlay teardown lives in
+    /// their own modules.
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.cfg.flush();
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
@@ -621,15 +730,20 @@ impl eframe::App for NotchApp {
             use raw_window_handle::{HasWindowHandle, RawWindowHandle};
             if let Ok(handle) = frame.window_handle() {
                 if let RawWindowHandle::Win32(h) = handle.as_raw() {
-                    self.hwnd_raw = h.hwnd.get();
-                    win::install_hit_test(h.hwnd.get());
-                    // Acrylic style = real Windows acrylic backdrop;
-                    // every other style turns it off (cached inside).
-                    // v16: DWM backdrop disabled for ALL styles — on our
-                    // layered click-through window it washed the whole
-                    // fixed window gray (user screenshot). Acrylic/Glass
-                    // are solid frosted palettes now.
-                    win::set_acrylic(h.hwnd.get(), false);
+                    if h.hwnd.get() != self.hwnd_raw {
+                        self.hwnd_raw = h.hwnd.get();
+                        win::install_hit_test(h.hwnd.get());
+                        // v16: DWM backdrop disabled for ALL styles — on our
+                        // layered click-through window it washed the whole
+                        // fixed window gray (user screenshot). Acrylic/Glass
+                        // are solid frosted palettes now. Once per HWND is
+                        // enough; it never turns back on.
+                        win::set_acrylic(h.hwnd.get(), false);
+                        // Cursor/display watcher: wakes the UI on
+                        // approach or display change so collapsed
+                        // idle can sleep between 1s clock ticks.
+                        win::spawn_cursor_watcher(h.hwnd.get(), ctx.clone());
+                    }
                     let ok = win::hide_from_taskbar(h.hwnd.get());
                     if ok && !self.taskbar_hidden {
                         self.taskbar_hidden = true;
@@ -647,6 +761,68 @@ impl eframe::App for NotchApp {
             }
         }
         self.drain_channels(ctx);
+        // Disabled-page work gates (audit R-4): mirror config
+        // into the system poller (volume/battery), and free
+        // textures whose page is off. Re-enabling re-decodes
+        // from the next worker snapshot (<=1.2s notifications,
+        // <=250ms media), so nothing stale is shown.
+        let gates = (
+            self.cfg.show_music,
+            self.cfg.show_devices && self.cfg.battery_peek,
+        );
+        if gates != self.sys_gates {
+            self.sys_gates = gates;
+            #[cfg(windows)]
+            win::set_system_gates(gates.0, gates.1);
+        }
+        if !self.cfg.show_music && (self.thumb_tex.is_some() || self.thumb_revision != 0) {
+            self.thumb_tex = None;
+            self.thumb_revision = 0;
+            self.art_tint = None;
+            self.lyrics = None;
+            self.lyrics_key.clear();
+        }
+        if !self.cfg.show_notifications && !self.notif_icon_tex.is_empty() {
+            self.notif_icon_tex.clear();
+            self.notif_icon_order.clear();
+        }
+        // Display/DPI robustness (audit W-1/W-2): re-center
+        // on the primary display when the watcher/wndproc
+        // reports a change, with a periodic metrics check as
+        // fallback. Position only — winit owns DPI resizing,
+        // and the pill/click-through geometry is recomputed
+        // from pixels_per_point every frame.
+        #[cfg(windows)]
+        {
+            let gen = win::display_generation();
+            if gen != self.display_gen_handled {
+                self.display_gen_handled = gen;
+                if self.hwnd_raw != 0 && win::recenter_top(self.hwnd_raw) {
+                    crate::log::info("display changed; window re-centered");
+                }
+                self.display_sig = (
+                    win::screen_width(),
+                    win::screen_height(),
+                    (win::dpi_scale() * 1000.0) as i32,
+                );
+                self.last_display_check = Instant::now();
+            }
+        }
+        if self.last_display_check.elapsed() >= Duration::from_secs(2) {
+            self.last_display_check = Instant::now();
+            let sig = (
+                win::screen_width(),
+                win::screen_height(),
+                (win::dpi_scale() * 1000.0) as i32,
+            );
+            if sig != self.display_sig {
+                self.display_sig = sig;
+                #[cfg(windows)]
+                if self.hwnd_raw != 0 && win::recenter_top(self.hwnd_raw) {
+                    crate::log::info("display metrics changed; window re-centered");
+                }
+            }
+        }
         // Disabled Timer page: stop any running countdown/
         // stopwatch so nothing can peek, beep or sit in the pill.
         if !self.cfg.show_timer && self.timer.any_running() {
@@ -707,8 +883,12 @@ impl eframe::App for NotchApp {
             }
         }
         if self.mascot_tex.is_none() {
-            self.mascot_tex =
-                decode_texture(ctx, include_bytes!("../assets/tony.png"), "tiny-mascot");
+            self.mascot_tex = decode_texture(
+                ctx,
+                include_bytes!("../assets/tony.png"),
+                "tiny-mascot",
+                128,
+            );
         }
         if self.idle_gif_loaded_version != Some(self.cfg.idle_gif_version) {
             self.idle_gif_loaded_version = Some(self.cfg.idle_gif_version);
@@ -805,7 +985,7 @@ impl eframe::App for NotchApp {
 
         // Devices: poll fast + refresh immediately while the
         // Devices page is open, slow in background.
-        let want_fast = self.expanded && self.page == Page::Devices;
+        let want_fast = self.expanded && self.page == Page::Devices && self.cfg.show_devices;
         if want_fast != self.devices_fast {
             self.devices_fast = want_fast;
             let _ = self.devices_cmd.send(DeviceCmd::SetFast(want_fast));
@@ -1020,138 +1200,93 @@ impl eframe::App for NotchApp {
                 }
             });
 
-        if animating || (self.expanded && self.media.playing) {
-            // 60fps while anything moves; the pill is painted
-            // inside the fixed window, so this is cheap.
-            ctx.request_repaint();
-        } else if !self.expanded {
-            // Poll global cursor for hover/reveal: with
-            // click-through outside the pill, egui does not see
-            // the mouse until it is already over the pill.
-            ctx.request_repaint_after(Duration::from_millis(50));
-        } else {
-            ctx.request_repaint_after(Duration::from_millis(150));
+        // Idle repaint policy (audit P-2, see
+        // state::repaint_delay_ms): collapsed idle sleeps to
+        // a 1s clock tick. Hover/reveal approach wakes the UI
+        // via the cursor watcher, worker events via channel
+        // forwarders, and every time-based transition below
+        // is scheduled at its exact deadline instead of being
+        // discovered by 50ms polling.
+        let now = Instant::now();
+        let mut deadline_ms: Option<u64> = None;
+        let mut consider = |at: Instant| {
+            let ms = at.saturating_duration_since(now).as_millis() as u64;
+            deadline_ms = Some(deadline_ms.map_or(ms, |d: u64| d.min(ms)));
+        };
+        if let Some((_, until)) = &self.peek {
+            consider(*until);
         }
-        let _ = idle;
-    }
-}
-
-/// Shoulder width: Notchi's 0.7 x corner radius.
-fn shoulder_w(radius: f32) -> f32 {
-    (radius * 0.7).max(0.0)
-}
-
-/// Pill outline including concave shoulders, clockwise from the
-/// left shoulder tip. One continuous contour: top edge, right
-/// concave shoulder curve, right side, bottom rounded corners,
-/// left side, left concave shoulder curve back to the tip.
-fn pill_outline(rect: egui::Rect, radius: f32, shoulder: f32) -> Vec<egui::Pos2> {
-    let r = radius.min(rect.height() / 2.0).max(0.0);
-    let s = shoulder.min(rect.height()).max(0.0);
-    let (l, rr, t, b) = (rect.min.x, rect.max.x, rect.min.y, rect.max.y);
-    let mut pts = vec![egui::pos2(l - s, t), egui::pos2(rr + s, t)];
-    // Right concave shoulder: tip -> right side.
-    for i in 1..=36 {
-        let ang = (i as f32 / 36.0) * std::f32::consts::FRAC_PI_2;
-        pts.push(egui::pos2(
-            rr + s * (1.0 - ang.sin()),
-            t + s * (1.0 - ang.cos()),
-        ));
-    }
-    pts.push(egui::pos2(rr, b - r));
-    for i in 1..=36 {
-        let ang = (i as f32 / 36.0) * std::f32::consts::FRAC_PI_2;
-        pts.push(egui::pos2(rr - r + r * ang.cos(), b - r + r * ang.sin()));
-    }
-    pts.push(egui::pos2(l + r, b));
-    for i in 1..=36 {
-        let ang = std::f32::consts::FRAC_PI_2 + (i as f32 / 36.0) * std::f32::consts::FRAC_PI_2;
-        pts.push(egui::pos2(l + r + r * ang.cos(), b - r + r * ang.sin()));
-    }
-    pts.push(egui::pos2(l, t + s));
-    // Left concave shoulder: left side -> tip.
-    for i in 1..=36 {
-        let ang = std::f32::consts::FRAC_PI_2 - (i as f32 / 36.0) * std::f32::consts::FRAC_PI_2;
-        pts.push(egui::pos2(
-            l - s * (1.0 - ang.sin()),
-            t + s * (1.0 - ang.cos()),
-        ));
-    }
-    pts
-}
-
-/// Draw the pill as ONE filled mesh (fan triangulation of the
-/// outline, identical fill color everywhere) plus a border
-/// polyline that follows only the OUTER contour below the top
-/// edge. No separate shoulder shapes and no stroke segment
-/// across the shoulder/body junction — that junction stroke
-/// (plus the region edge) was the visible seam line in v10.
-/// Geometry check: fill is a single mesh, border points are
-/// exactly the outline points from right tip around the bottom
-/// to left tip, so no line can appear between shoulder and body.
-fn draw_pill(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    radius: f32,
-    shoulder: f32,
-    art_tint: Option<egui::Color32>,
-) {
-    let outline = pill_outline(rect, radius, shoulder);
-    let fill = theme::bg();
-    // v21 Glass: vertical gradient tinted by the album colour
-    // (darkened), like the wyspa screenshot where the island
-    // takes the cover's warm colour. Other styles stay solid:
-    // every vertex gets the same fill.
-    let vertex_color = |pt: egui::Pos2| -> egui::Color32 {
-        if theme::is_glass() {
-            if let Some(tint) = art_tint {
-                let t = ((pt.y - rect.min.y) / rect.height().max(1.0)).clamp(0.0, 1.0);
-                let mix = 0.42 * (1.0 - t * 0.72);
-                let l = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * mix).round() as u8;
-                return egui::Color32::from_rgba_unmultiplied(
-                    l(fill.r(), tint.r()),
-                    l(fill.g(), tint.g()),
-                    l(fill.b(), tint.b()),
-                    fill.a(),
-                );
+        if let Some(until) = self.force_open_until {
+            consider(until);
+        }
+        if hovering && !self.expanded {
+            if let Some(since) = self.hover_since {
+                consider(since + Duration::from_millis(120));
             }
         }
-        fill
-    };
-    let mut mesh = egui::Mesh::default();
-    // Fan center safely inside the body.
-    let center = egui::pos2(rect.center().x, rect.min.y + rect.height() * 0.45);
-    mesh.colored_vertex(center, vertex_color(center));
-    for pt in &outline {
-        mesh.colored_vertex(*pt, vertex_color(*pt));
+        if !hovering && self.expanded {
+            if let Some(since) = self.leave_since {
+                consider(since + Duration::from_millis(350));
+            }
+        }
+        if self.cfg.auto_hide
+            && !self.hidden
+            && self.revealed
+            && !hovering
+            && !self.expanded
+            && self.peek.is_none()
+            && self.force_open_until.is_none()
+            && !self.manual_retract
+            && !(self.cfg.show_timer && self.timer.countdown_running())
+        {
+            consider(self.last_activity + Duration::from_secs_f32(self.cfg.auto_hide_delay_secs));
+        }
+        if self.cfg.show_timer && self.timer.countdown_running() {
+            // Finish beep/peek on time, not on the 1s tick.
+            if let Some(left) = self.timer.remaining() {
+                consider(now + left);
+            }
+        }
+        // Not while hidden: the peek is suppressed then, so
+        // next_due stays in the past and would pin repaint
+        // at the deadline floor. Unhiding wakes via tray.
+        if self.cfg.show_water
+            && self.cfg.water_enabled
+            && !self.hidden
+            && !matches!(self.peek, Some((Peek::Water, _)))
+        {
+            consider(self.water.next_due);
+        }
+        // Cursor near the pill (or the top reveal strip):
+        // keep the old 50ms hover polling, but only then.
+        // The watcher zone is smaller than this margin, so
+        // an approach wake always lands inside it.
+        let cursor_near = !self.expanded
+            && self
+                .cursor_local(ctx)
+                .map(|p| {
+                    self.pill_rect.expand(64.0).contains(p)
+                        || (p.y <= 8.0
+                            && (p.x - theme::WIN_W / 2.0).abs() <= theme::COLLAPSED_W / 2.0 + 64.0)
+                })
+                .unwrap_or(false);
+        let beats = !self.expanded
+            && !peek_active
+            && ((self.cfg.show_music && self.media.has_session && self.media.playing) || idle);
+        let delay = repaint_delay_ms(
+            animating || (self.expanded && self.cfg.show_music && self.media.playing),
+            self.expanded,
+            self.hidden,
+            cursor_near,
+            beats,
+            deadline_ms,
+        );
+        if delay == 0 {
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(delay));
+        }
     }
-    let n = outline.len() as u32;
-    for i in 0..n {
-        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
-    }
-    painter.add(egui::Shape::mesh(mesh));
-    // Anti-aliased edge: a feathered stroke in the fill color
-    // along the exact outline smooths the mesh boundary (raw
-    // mesh edges stair-step — the pixelated corners). The
-    // window region is outset by 2px (win.rs) so this fringe
-    // is not clipped away by the aliased region shape.
-    let mut edge = outline.clone();
-    edge.push(outline[0]);
-    painter.add(egui::Shape::line(edge, egui::Stroke::new(1.4_f32, fill)));
-    // Border: outline from right shoulder tip, around sides and
-    // bottom, to left shoulder tip. Skips the top edge (flush
-    // with the screen) and never crosses the junction.
-    let inset_outline = pill_outline(rect.shrink(0.5), radius, shoulder);
-    let border_pts: Vec<egui::Pos2> = inset_outline[1..].to_vec();
-    let rim = if theme::is_glass() || theme::is_acrylic() {
-        theme::highlight()
-    } else {
-        theme::border()
-    };
-    painter.add(egui::Shape::line(
-        border_pts,
-        egui::Stroke::new(theme::BORDER_W, rim),
-    ));
 }
 
 impl NotchApp {
@@ -1271,10 +1406,8 @@ impl NotchApp {
                         .corner_radius(theme::RADIUS_SMALL + 1.0),
                 );
             }
-        } else if {
+        } else if self.mic_in_use && self.cfg.mic_indicator {
             self.idle_since = None;
-            self.mic_in_use && self.cfg.mic_indicator
-        } {
             painter.circle_filled(
                 egui::pos2(rect.min.x + 16.0, center.y),
                 4.0,
@@ -1435,7 +1568,7 @@ impl NotchApp {
                         .x;
                     let total = 18.0 + 8.0 + text_w;
                     ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
-                    icons::ui_icon(ui, *icon, 18.0, accent);
+                    icons::ui_icon(ui, icon, 18.0, accent);
                     ui.add_space(2.0);
                     theme::label(
                         ui,

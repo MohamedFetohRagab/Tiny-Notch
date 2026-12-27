@@ -136,7 +136,11 @@ pub fn idle_gif_path(cfg: &Config) -> Option<PathBuf> {
     if cfg.idle_gif_name.is_empty() {
         None
     } else {
-        Some(config_dir().join(&cfg.idle_gif_name))
+        if cfg.idle_gif_name.contains(['/', '\\']) || cfg.idle_gif_name.contains("..") {
+            None
+        } else {
+            Some(config_dir().join(&cfg.idle_gif_name))
+        }
     }
 }
 
@@ -239,6 +243,15 @@ impl Config {
             crate::log::error(&format!("config save failed: {e}"));
         }
     }
+    /// Explicit shutdown flush (audit R-5): same atomic,
+    /// fsync'd write as `save`, called from tray Quit and
+    /// eframe's on_exit so the last settings change is on
+    /// disk even if a save was somehow skipped, and the log
+    /// shows shutdown reached the flush.
+    pub fn flush(&self) {
+        self.save();
+        crate::log::info("config flushed on shutdown");
+    }
     fn save_inner(&self) -> std::io::Result<()> {
         let path = config_path();
         if let Some(dir) = path.parent() {
@@ -271,9 +284,11 @@ mod tests {
     }
     #[test]
     fn config_roundtrip_preserves_fields() {
-        let mut cfg = Config::default();
-        cfg.style = "glass".to_string();
-        cfg.show_lyrics = false;
+        let cfg = Config {
+            style: "glass".to_string(),
+            show_lyrics: false,
+            ..Default::default()
+        };
         let text = serde_json::to_string_pretty(&cfg).unwrap();
         let back: Config = serde_json::from_str(&text).unwrap();
         assert_eq!(back.style, "glass");

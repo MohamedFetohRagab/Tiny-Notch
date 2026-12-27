@@ -377,3 +377,11 @@ Senior UI/UX redesign/polish of all existing styles/components: Acrylic/Glass tr
 
 ## Stage 1 status (27 Dec 2026)
 Implemented locally, not pushed, awaiting preview approval + Windows test: R-2 logger, R-1 atomic config + corrupt preservation, R-3 unwrap removed, T-2 CI fmt/clippy/import gates prepared in workflow file (user must upload workflow - connector lacks workflows permission), UI design tokens + palette/rim/shadow/animation polish. `cargo fmt --all` applied (whole tree now fmt-clean; expect a large formatting diff on push). Clippy runs with pre-existing warning backlog (~33) not yet denied.
+
+## Final engineering report (27 Dec 2026, Stages 2-5)
+Architecture: win.rs (2,914 lines) split mechanically into src/win/{window,media,notifications,devices,system,tray,shell,common}.rs; app.rs peeks/animation/pill extracted to src/app/. Zero intended behavior change in splits; build+clippy after each.
+Performance: collapsed idle repaint 50ms -> 1s clock tick (cursor watcher + event wake), caches bounded (notification icons 32, app icons 64, logo bytes 32, texture size caps), disabled pages pause UI-side work + system volume/battery polling. RAM/CPU improvement by construction, NOT measured - ~97MiB still needs Windows profiling.
+Windows: WM_DISPLAYCHANGE/WM_DPICHANGED + metrics fallback recenter primary monitor; config flush on quit/exit. Primary-monitor only by design.
+UI/UX: design tokens extended, shared surface/interaction/focus/slider helpers, all pages/styles/states polished, glass/acrylic refined tint (real backdrop blur impossible on layered click-through window).
+Testing: +20 unit tests (45 repo-wide), lyrics parser hardened, Arabic multiline bug fixed, clippy backlog cleared to zero (-D warnings passes windows-gnu all-targets), CI windows-latest test job (continue-on-error until first green) + cargo audit prepared in workflow (user uploads workflow file).
+Remaining debt: Windows-only verification (hover wake latency, display recenter, Anghami/Next-Previous after Rusty Files shell restart, RAM profile), workflow upload by user, first CI run may surface audit advisories/native test linking.

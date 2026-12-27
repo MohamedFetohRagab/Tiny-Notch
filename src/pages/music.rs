@@ -54,12 +54,12 @@ pub fn ui(
     // Glass tint gradient from the album colour (v21).
     if theme::is_glass() {
         if let Some(tint) = art_tint {
-            let bands = 12;
+            let bands = 16;
             for i in 0..bands {
                 let t = i as f32 / bands as f32;
                 let y0 = area.min.y + area.height() * t;
                 let y1 = area.min.y + area.height() * (t + 1.0 / bands as f32);
-                let alpha = 0.48 * (1.0 - t * 0.65);
+                let alpha = 0.34 * (1.0 - t * 0.70);
                 ui.painter().rect_filled(
                     egui::Rect::from_min_max(
                         egui::pos2(left - 10.0, y0),
@@ -95,6 +95,11 @@ pub fn ui(
     let block_top = art_rect.min.y;
     let block_bottom = art_rect.max.y;
     let cards_y = block_bottom - cards_h;
+    ui.painter().rect_filled(
+        art_rect.translate(egui::vec2(0.0, 4.0)),
+        theme::RADIUS_LARGE,
+        egui::Color32::from_black_alpha(38),
+    );
     if let Some(tex) = thumb {
         // Cover-crop via UVs so the panel fills without stretching.
         let ts = tex.size_vec2();
@@ -116,21 +121,27 @@ pub fn ui(
                 .uv(uv)
                 .maintain_aspect_ratio(false)
                 .fit_to_exact_size(egui::vec2(art_w, art_h))
-                .corner_radius(theme::RADIUS_CARD - 2.0),
+                .corner_radius(theme::RADIUS_LARGE),
         );
     } else {
-        ui.painter()
-            .rect_filled(art_rect, 16.0, theme::card_hover());
+        theme::surface(
+            ui.painter(),
+            art_rect,
+            theme::RADIUS_LARGE,
+            theme::card_hover(),
+            0.0,
+            0.0,
+        );
         icons::draw(ui.painter(), art_rect.center(), icons::MUSIC, 40.0, accent);
     }
     ui.painter().rect_stroke(
         art_rect,
-        16.0,
-        egui::Stroke::new(theme::BORDER_W, theme::border()),
+        theme::RADIUS_LARGE,
+        egui::Stroke::new(theme::BORDER_W_THIN, theme::highlight()),
         egui::StrokeKind::Inside,
     );
 
-    let text_x = left + art_w + 16.0;
+    let text_x = left + art_w + theme::SPACE_LG;
     let text_w = (right - text_x).max(90.0);
     let title = if media.title.is_empty() {
         "Unknown title"
@@ -191,7 +202,14 @@ pub fn ui(
     // Title only + one small artist line; no album line
     // (user 27 Dec 22:34: not lots of info).
     if !media.artist.is_empty() {
-        line(ui, y, &media.artist, 11.5, false, theme::text_dim());
+        line(
+            ui,
+            y,
+            &media.artist,
+            theme::TYPE_CAPTION,
+            false,
+            theme::text_dim(),
+        );
         y += 16.0;
     }
     // Lyrics area: exists only while enabled, very small
@@ -201,11 +219,11 @@ pub fn ui(
         if let Some(lyrics) = lyrics {
             let (cur, next) = lyrics.current_next(live_pos, media.duration_secs);
             if let Some(cur) = cur {
-                line(ui, y, cur, 11.5, true, theme::text());
+                line(ui, y, cur, theme::TYPE_CAPTION, true, theme::text());
                 y += 15.0;
             }
             if let Some(next) = next {
-                line(ui, y, next, 11.0, false, theme::text_faint());
+                line(ui, y, next, theme::TYPE_FAINT, false, theme::text_faint());
             }
         }
     }
@@ -216,7 +234,7 @@ pub fn ui(
             egui::Rect::from_min_size(egui::pos2(text_x, cards_y - 40.0), egui::vec2(text_w, 18.0));
         seek_bar(ui, seek_rect, media, live_pos, cmd, accent);
         let times_y = cards_y - 16.0;
-        let font = egui::FontId::proportional(11.0);
+        let font = egui::FontId::proportional(theme::TYPE_FAINT);
         ui.painter().text(
             egui::pos2(text_x, times_y),
             egui::Align2::LEFT_TOP,
@@ -250,7 +268,7 @@ pub fn ui(
             egui::pos2(text_x + slot * i as f32, cards_y),
             egui::vec2(slot, cards_h),
         );
-        if transport_button(ui, rect, *glyph, i == 1, accent) {
+        if transport_button(ui, rect, glyph, i == 1, accent) {
             if *action == 1 {
                 set_play_override(ui, media, !playing);
             }
@@ -275,21 +293,22 @@ fn lyrics_toggle(ui: &mut egui::Ui, rect: egui::Rect, on: bool, accent: egui::Co
     let resp =
         theme::pointer(ui.interact(rect, ui.id().with("lyrics-toggle"), egui::Sense::click()))
             .on_hover_text(if on { "Lyrics on" } else { "Lyrics off" });
-    let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
+    let (hover, press) = theme::interaction(ui, &resp);
     let fill = if on {
-        accent.gamma_multiply(0.22 + hover * 0.12)
+        accent.gamma_multiply(0.20 + hover * 0.10)
     } else {
-        theme::card().gamma_multiply(0.35 + hover * 0.65)
+        theme::card().gamma_multiply(0.4 + hover * 0.6)
     };
-    ui.painter().rect_filled(rect, 14.0, fill);
+    theme::surface(ui.painter(), rect, theme::RADIUS_MEDIUM, fill, hover, press);
     if on {
         ui.painter().rect_stroke(
-            rect,
-            14.0,
-            egui::Stroke::new(1.0_f32, accent.gamma_multiply(0.55)),
+            rect.shrink(press * 0.5),
+            theme::RADIUS_MEDIUM,
+            egui::Stroke::new(theme::BORDER_W, accent.gamma_multiply(0.5)),
             egui::StrokeKind::Inside,
         );
     }
+    theme::focus_ring(ui.painter(), rect, theme::RADIUS_MEDIUM, &resp, accent);
     let color = if on { accent } else { theme::text_faint() };
     icons::draw(ui.painter(), rect.center(), icons::LYRICS, 20.0, color);
     if !on {
@@ -305,20 +324,9 @@ fn lyrics_toggle(ui: &mut egui::Ui, rect: egui::Rect, on: bool, accent: egui::Co
 }
 
 fn glass_card(painter: &egui::Painter, rect: egui::Rect) {
-    painter.rect_filled(rect, 16.0, theme::card());
-    // Very thin border (user 27 Dec 22:29).
-    painter.rect_stroke(
-        rect,
-        16.0,
-        egui::Stroke::new(theme::BORDER_W_THIN, theme::border()),
-        egui::StrokeKind::Inside,
-    );
-    // Top highlight line, the glass edge from the screenshot.
-    let hi = egui::Rect::from_min_size(
-        egui::pos2(rect.min.x + 14.0, rect.min.y + 1.0),
-        egui::vec2(rect.width() - 28.0, 1.0),
-    );
-    painter.rect_filled(hi, 0.5, egui::Color32::from_white_alpha(46));
+    // Shared surface recipe: fill, very thin rim (user
+    // 27 Dec 22:29), restrained top highlight.
+    theme::surface(painter, rect, theme::RADIUS_LARGE, theme::card(), 0.0, 0.0);
 }
 
 /// Interactive seek bar: click or drag to jump in the song.
@@ -376,30 +384,34 @@ fn seek_bar(
     let frac = preview.unwrap_or(frac_now);
 
     let active = resp.hovered() || resp.dragged();
+    let grow = ui.ctx().animate_bool(resp.id.with("grow"), active);
     // OUR normal seek bar, unchanged (Spotify style, v13):
     // 4px bar, white played, gray remaining, always-visible
     // round thumb that grows on hover/drag. User 27 Dec 22:26
     // explicitly asked for this back instead of the waveform.
-    let bar_h = if active { 6.0 } else { 4.0 };
+    let bar_h = 4.0 + grow * 2.0;
     let bar = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), bar_h));
     ui.painter()
-        .rect_filled(bar, bar_h / 2.0, egui::Color32::from_white_alpha(72));
+        .rect_filled(bar, bar_h / 2.0, theme::text_faint().gamma_multiply(0.45));
     let fill_w = bar.width() * frac;
     if fill_w > 0.5 {
         let fill = egui::Rect::from_min_size(bar.min, egui::vec2(fill_w.max(bar_h), bar_h));
-        let color = if active {
-            accent
-        } else {
-            egui::Color32::from_white_alpha(240)
-        };
+        let color = theme::text().lerp_to_gamma(accent, grow);
         ui.painter().rect_filled(fill, bar_h / 2.0, color);
     }
-    let thumb_r = if active { 8.0 } else { 6.0 };
+    let thumb_r = 6.0 + grow * 2.0;
     let cx = (rect.min.x + rect.width() * frac).clamp(rect.min.x + thumb_r, rect.max.x - thumb_r);
     ui.painter().circle_filled(
-        egui::pos2(cx, rect.center().y),
+        egui::pos2(cx, rect.center().y + 1.0),
         thumb_r,
-        egui::Color32::from_white_alpha(245),
+        egui::Color32::from_black_alpha(40),
+    );
+    ui.painter()
+        .circle_filled(egui::pos2(cx, rect.center().y), thumb_r, theme::text());
+    ui.painter().circle_stroke(
+        egui::pos2(cx, rect.center().y),
+        thumb_r - 0.5,
+        egui::Stroke::new(theme::BORDER_W_THIN, theme::border()),
     );
 }
 
@@ -555,8 +567,18 @@ fn transport_button(
     // v21: glyphs sit directly in the glass card like the
     // screenshot; hover shows a soft circle behind the glyph.
     if hover > 0.01 {
-        ui.painter()
-            .circle_filled(center, 21.0, theme::card_hover().gamma_multiply(hover));
+        ui.painter().circle_filled(
+            center,
+            21.0 - press * 1.5,
+            theme::card_hover().gamma_multiply(hover),
+        );
+    }
+    if resp.has_focus() {
+        ui.painter().circle_stroke(
+            center,
+            22.5,
+            egui::Stroke::new(1.5_f32, accent.gamma_multiply(0.85)),
+        );
     }
     let size = if primary { 27.0 } else { 23.0 } * scale;
     let color = if primary && hover > 0.5 {
@@ -664,7 +686,7 @@ fn background_beats(
             let y1 = area.max.y - h * (seg as f32 + 1.0) / segs as f32;
             let y0 = area.max.y - h * seg as f32 / segs as f32;
             let bar = egui::Rect::from_min_max(egui::pos2(x, y1), egui::pos2(x + bar_w, y0));
-            let base = if playing { 0.05 + wave * 0.07 } else { 0.04 };
+            let base = if playing { 0.035 + wave * 0.05 } else { 0.03 };
             let alpha = base * (1.0 - 0.55 * seg as f32 / segs as f32); // strongest at bottom
             let radius = if seg == segs - 1 { bar_w / 2.0 } else { 0.0 };
             painter.rect_filled(bar, radius, accent.gamma_multiply(alpha));

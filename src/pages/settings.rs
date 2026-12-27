@@ -27,8 +27,8 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 let last = rows.len() - 1;
                 for (i, (glyph, label, flag)) in rows.into_iter().enumerate() {
                     ui.horizontal(|ui| {
-                        icons::ui_icon(ui, glyph, 17.0, accent);
-                        ui.add_space(4.0);
+                        icons::ui_icon(ui, glyph, theme::ICON_MD, accent);
+                        ui.add_space(theme::SPACE_XS);
                         theme::label(ui, theme::body(label));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if theme::toggle(ui, flag, accent) {
@@ -43,7 +43,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                     }
                 }
             });
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_MD);
 
             theme::label(ui, theme::section("Appearance"));
             ui.add_space(7.0);
@@ -55,13 +55,16 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                         let selected = cfg.style == *value;
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(112.0, 32.0), egui::Sense::click());
                         let resp = theme::pointer(resp);
+                        let (hover, press) = theme::interaction(ui, &resp);
                         let bg = egui::Color32::from_rgba_unmultiplied(pal.bg.0, pal.bg.1, pal.bg.2, 255);
-                        ui.painter().rect_filled(rect, 15.0, bg);
-                        ui.painter().rect_stroke(rect, 15.0, egui::Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, if selected { accent } else { theme::border() }), egui::StrokeKind::Inside);
+                        let draw_rect = rect.shrink(press * 0.5);
+                        ui.painter().rect_filled(draw_rect, 15.0, bg);
+                        ui.painter().rect_stroke(draw_rect, 15.0, egui::Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, if selected { accent } else { theme::border().lerp_to_gamma(theme::highlight(), hover) }), egui::StrokeKind::Inside);
+                        theme::focus_ring(ui.painter(), rect, 15.0, &resp, accent);
                         let dot = egui::Color32::from_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
                         ui.painter().circle_filled(egui::pos2(rect.min.x + 15.0, rect.center().y), 6.0, dot);
                         let fg = egui::Color32::from_rgba_unmultiplied(pal.text.0, pal.text.1, pal.text.2, 255);
-                        ui.painter().text(egui::pos2(rect.min.x + 27.0, rect.center().y), egui::Align2::LEFT_CENTER, *label, egui::FontId::proportional(11.5), fg);
+                        ui.painter().text(egui::pos2(rect.min.x + 27.0, rect.center().y), egui::Align2::LEFT_CENTER, *label, egui::FontId::proportional(theme::TYPE_CAPTION), fg);
                         if resp.clicked() && !selected {
                             cfg.style = value.to_string();
                             theme::set_style(value);
@@ -81,9 +84,13 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                     let style_selected = !cfg.accent_explicit;
                     let (rect, resp) = ui.allocate_exact_size(egui::vec2(58.0, 30.0), egui::Sense::click());
                     let resp = theme::pointer(resp).on_hover_text("Use the style's accent");
-                    ui.painter().rect_filled(rect, 15.0, theme::card_hover().gamma_multiply(0.6));
-                    ui.painter().rect_stroke(rect, 15.0, egui::Stroke::new(if style_selected { 2.0_f32 } else { 1.0_f32 }, if style_selected { accent } else { theme::border() }), egui::StrokeKind::Inside);
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Style", egui::FontId::proportional(11.5), theme::text());
+                    let (hover, press) = theme::interaction(ui, &resp);
+                    theme::surface(ui.painter(), rect, 15.0, theme::card_hover().gamma_multiply(0.55 + hover * 0.45), hover, press);
+                    if style_selected {
+                        ui.painter().rect_stroke(rect.shrink(press * 0.5), 15.0, egui::Stroke::new(2.0_f32, accent), egui::StrokeKind::Inside);
+                    }
+                    theme::focus_ring(ui.painter(), rect, 15.0, &resp, accent);
+                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Style", egui::FontId::proportional(theme::TYPE_CAPTION), theme::text());
                     if resp.clicked() && cfg.accent_explicit {
                         cfg.accent_explicit = false;
                         changed = true;
@@ -92,12 +99,17 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                         let selected = cfg.accent_explicit && cfg.accent == [rgb.0, rgb.1, rgb.2];
                         let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
                         let resp = theme::pointer(resp).on_hover_text(*name);
+                        let (hover, press) = theme::interaction(ui, &resp);
                         let col = egui::Color32::from_rgb(rgb.0, rgb.1, rgb.2);
-                        ui.painter().circle_filled(rect.center(), 12.0, col);
+                        ui.painter().circle_filled(rect.center(), 12.0 + hover * 0.8 - press * 0.8, col);
+                        ui.painter().circle_stroke(rect.center(), 12.0 + hover * 0.8 - press * 0.8, egui::Stroke::new(theme::BORDER_W_THIN, theme::border()));
                         if selected {
                             ui.painter().circle_stroke(rect.center(), 14.5, egui::Stroke::new(2.0_f32, theme::text()));
-                        } else if resp.hovered() {
-                            ui.painter().circle_stroke(rect.center(), 14.5, egui::Stroke::new(1.0_f32, theme::border()));
+                        } else if hover > 0.01 {
+                            ui.painter().circle_stroke(rect.center(), 14.5, egui::Stroke::new(1.0_f32, theme::highlight().gamma_multiply(hover)));
+                        }
+                        if resp.has_focus() {
+                            ui.painter().circle_stroke(rect.center(), 14.5, egui::Stroke::new(1.5_f32, accent));
                         }
                         if resp.clicked() && !selected {
                             cfg.accent = [rgb.0, rgb.1, rgb.2];
@@ -132,7 +144,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                         }
                     }
                     if !cfg.idle_gif_name.is_empty() {
-                        ui.add_space(8.0);
+                        ui.add_space(theme::SPACE_SM);
                         if pill_button(ui, "Remove", accent) {
                             crate::idle_gif::remove_idle_gif(&cfg.idle_gif_name);
                             cfg.idle_gif_name.clear();
@@ -143,18 +155,18 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 });
                 if let Some(err) = ui.memory(|m| m.data.get_temp::<String>(egui::Id::new("tiny-gif-error"))) {
                     ui.add_space(5.0);
-                    theme::label(ui, egui::RichText::new(err).size(11.5).color(theme::danger_soft()));
+                    theme::label(ui, egui::RichText::new(err).size(theme::TYPE_CAPTION).color(theme::danger_soft()));
                 }
                 ui.add_space(7.0);
-                if slider_row(ui, "Width", &mut cfg.expanded_width, 360.0..=560.0, " px") {
+                if slider_row(ui, accent, "Width", &mut cfg.expanded_width, 360.0..=560.0, " px") {
                     changed = true;
                 }
                 ui.add_space(7.0);
-                if slider_row(ui, "Height", &mut cfg.expanded_height, 200.0..=400.0, " px") {
+                if slider_row(ui, accent, "Height", &mut cfg.expanded_height, 200.0..=400.0, " px") {
                     changed = true;
                 }
             });
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_MD);
 
             theme::label(ui, theme::section("Music"));
             ui.add_space(7.0);
@@ -167,14 +179,14 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 ui.add_space(3.0);
                 theme::label(ui, theme::faint("Synced lyrics from LRCLIB. Only the song title, artist and length are sent; off means no requests."));
             });
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_MD);
 
             theme::label(ui, theme::section("Clock"));
             ui.add_space(7.0);
             theme::card_frame().show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    icons::ui_icon(ui, icons::CLOCK, 17.0, accent);
-                    ui.add_space(4.0);
+                    icons::ui_icon(ui, icons::CLOCK, theme::ICON_MD, accent);
+                    ui.add_space(theme::SPACE_XS);
                     theme::label(ui, theme::body("Time format"));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         for (value, label) in
@@ -186,32 +198,49 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                                 egui::Sense::click(),
                             );
                             let resp = theme::pointer(resp);
-                            ui.painter().rect_filled(
+                            let (hover, press) = theme::interaction(ui, &resp);
+                            theme::surface(
+                                ui.painter(),
                                 rect,
                                 13.0,
                                 if selected {
-                                    accent.gamma_multiply(0.25)
+                                    accent.gamma_multiply(0.24 + hover * 0.07)
                                 } else {
-                                    theme::card_hover().gamma_multiply(0.5)
+                                    theme::card_hover().gamma_multiply(0.45 + hover * 0.55)
                                 },
+                                hover,
+                                press,
                             );
+                            if selected {
+                                ui.painter().rect_stroke(
+                                    rect.shrink(press * 0.5),
+                                    13.0,
+                                    egui::Stroke::new(theme::BORDER_W, accent.gamma_multiply(0.55)),
+                                    egui::StrokeKind::Inside,
+                                );
+                            }
+                            theme::focus_ring(ui.painter(), rect, 13.0, &resp, accent);
                             ui.painter().text(
                                 rect.center(),
                                 egui::Align2::CENTER_CENTER,
                                 label,
-                                egui::FontId::proportional(12.0),
-                                if selected { accent } else { theme::text_dim() },
+                                egui::FontId::proportional(theme::TYPE_DIM),
+                                if selected {
+                                    accent
+                                } else {
+                                    theme::text_dim().lerp_to_gamma(theme::text(), hover)
+                                },
                             );
                             if resp.clicked() && !selected {
                                 cfg.clock_format = value.to_string();
                                 changed = true;
                             }
-                            ui.add_space(4.0);
+                            ui.add_space(theme::SPACE_XS);
                         }
                     });
                 });
             });
-            ui.add_space(12.0);
+            ui.add_space(theme::SPACE_MD);
 
             theme::label(ui, theme::section("Behavior"));
             ui.add_space(7.0);
@@ -226,6 +255,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                     ui.add_space(7.0);
                     if slider_row(
                         ui,
+                        accent,
                         "Hide after",
                         &mut cfg.auto_hide_delay_secs,
                         2.0..=30.0,
@@ -239,6 +269,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 ui.add_space(7.0);
                 if slider_row(
                     ui,
+                    accent,
                     "Notification peek",
                     &mut cfg.notification_peek_secs,
                     0.5..=5.0,
@@ -276,7 +307,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 env!("CARGO_PKG_VERSION"),
                 crate::config::config_path().display()
             )));
-            ui.add_space(4.0);
+            ui.add_space(theme::SPACE_XS);
         });
     if changed {
         cfg.clamp();
@@ -286,6 +317,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
 
 fn slider_row(
     ui: &mut egui::Ui,
+    accent: egui::Color32,
     label: &str,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
@@ -293,6 +325,7 @@ fn slider_row(
 ) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
+        ui.set_min_height(28.0);
         theme::label(ui, theme::body(label));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let shown = if suffix == " s" {
@@ -301,8 +334,7 @@ fn slider_row(
                 format!("{}{suffix}", value.round() as i64)
             };
             theme::label(ui, theme::dim(&shown));
-            let slider = egui::Slider::new(value, range).show_value(false);
-            if theme::pointer(ui.add_sized([150.0, 20.0], slider)).changed() {
+            if theme::slider(ui, value, range, accent).changed() {
                 changed = true;
             }
         });
@@ -318,8 +350,9 @@ fn icon_row(
     add: impl FnOnce(&mut egui::Ui),
 ) {
     ui.horizontal(|ui| {
-        icons::ui_icon(ui, glyph, 17.0, accent);
-        ui.add_space(4.0);
+        ui.set_min_height(28.0);
+        icons::ui_icon(ui, glyph, theme::ICON_MD, accent);
+        ui.add_space(theme::SPACE_XS);
         theme::label(ui, theme::body(label));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             add(ui);
@@ -329,16 +362,24 @@ fn icon_row(
 
 fn pill_button(ui: &mut egui::Ui, label: &str, accent: egui::Color32) -> bool {
     let w = 28.0 + label.chars().count() as f32 * 7.0;
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
+    let (rect, resp) =
+        ui.allocate_exact_size(egui::vec2(w, theme::CONTROL_H), egui::Sense::click());
     let resp = theme::pointer(resp);
-    let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-    ui.painter()
-        .rect_filled(rect, 15.0, accent.gamma_multiply(0.22 + hover * 0.18));
+    let (hover, press) = theme::interaction(ui, &resp);
+    theme::surface(
+        ui.painter(),
+        rect,
+        15.0,
+        accent.gamma_multiply(0.20 + hover * 0.16),
+        hover,
+        press,
+    );
+    theme::focus_ring(ui.painter(), rect, 15.0, &resp, accent);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
-        egui::FontId::proportional(12.5),
+        egui::FontId::proportional(theme::TYPE_LABEL),
         theme::text(),
     );
     resp.clicked()

@@ -32,8 +32,8 @@ pub fn ui(
     }
     // Header: title + count, Clear All pill top-right.
     ui.horizontal(|ui| {
-        icons::ui_icon(ui, icons::BELL, 18.0, accent);
-        ui.add_space(2.0);
+        icons::ui_icon(ui, icons::BELL, theme::ICON_LG - 1.0, accent);
+        ui.add_space(theme::SPACE_XS / 2.0);
         theme::label(ui, theme::title("Notifications"));
         if !state.items.is_empty() {
             theme::label(ui, theme::dim(&format!("· {}", state.items.len())));
@@ -43,23 +43,26 @@ pub fn ui(
                 let (rect, resp) =
                     ui.allocate_exact_size(egui::vec2(96.0, 28.0), egui::Sense::click());
                 let resp = theme::pointer(resp);
-                let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
+                let (hover, press) = theme::interaction(ui, &resp);
                 // Soft pill: quiet at rest, only warms up on
                 // hover — the trash glyph stays small and dim so
                 // it doesn't shout (v17 fix).
-                ui.painter().rect_filled(
+                theme::surface(
+                    ui.painter(),
                     rect,
-                    14.0,
-                    theme::card_hover().gamma_multiply(0.35 + hover * 0.55),
+                    theme::RADIUS_MEDIUM,
+                    theme::card_hover().gamma_multiply(0.35 + hover * 0.5),
+                    hover,
+                    press,
                 );
                 if hover > 0.01 {
                     ui.painter().rect_filled(
-                        rect,
-                        14.0,
-                        egui::Color32::from_rgba_unmultiplied(255, 69, 58, 26)
-                            .gamma_multiply(hover),
+                        rect.shrink(press * 0.5),
+                        theme::RADIUS_MEDIUM,
+                        theme::danger().gamma_multiply(0.10 * hover),
                     );
                 }
+                theme::focus_ring(ui.painter(), rect, theme::RADIUS_MEDIUM, &resp, accent);
                 let trash_col = theme::text_faint().lerp_to_gamma(theme::danger_soft(), hover);
                 icons::draw(
                     ui.painter(),
@@ -72,7 +75,7 @@ pub fn ui(
                     egui::pos2(rect.min.x + 29.0, rect.center().y),
                     egui::Align2::LEFT_CENTER,
                     "Clear All",
-                    egui::FontId::proportional(12.5),
+                    egui::FontId::proportional(theme::TYPE_LABEL),
                     theme::text_dim().lerp_to_gamma(theme::text(), hover),
                 );
                 if resp.clicked() {
@@ -89,7 +92,7 @@ pub fn ui(
             }
         });
     });
-    ui.add_space(6.0);
+    ui.add_space(theme::SPACE_SM - 2.0);
     if state.items.is_empty() {
         theme::empty_state(
             ui,
@@ -112,14 +115,23 @@ pub fn ui(
                 let mut trash_rect = egui::Rect::NOTHING;
                 // Compact frame: tighter padding + smaller radius
                 // than the generic card (v17).
+                // Hover amount is animated after the overlay
+                // interact below; reading it here uses last
+                // frame's value, which is exactly the easing.
+                let card_hover: f32 = ui
+                    .memory(|m| m.data.get_temp(ui.id().with(("notif-hover-v", item.id))))
+                    .unwrap_or(0.0);
                 egui::Frame::new()
-                    .fill(theme::card())
-                    .stroke(egui::Stroke::new(theme::BORDER_W, theme::border()))
+                    .fill(theme::card().lerp_to_gamma(theme::card_hover(), card_hover))
+                    .stroke(egui::Stroke::new(
+                        theme::BORDER_W,
+                        theme::border().lerp_to_gamma(theme::highlight(), card_hover),
+                    ))
                     .corner_radius(theme::RADIUS_MEDIUM)
                     .inner_margin(egui::Margin::symmetric(10, 8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.spacing_mut().item_spacing.x = theme::SPACE_SM;
                             // App icon: real logo when Windows gives one,
                             // else initial in a tinted rounded square.
                             // No app-name text next to it (v17).
@@ -134,8 +146,14 @@ pub fn ui(
                                         .corner_radius(theme::RADIUS_SMALL),
                                 );
                             } else {
-                                ui.painter()
-                                    .rect_filled(rect, 10.0, accent.gamma_multiply(0.20));
+                                theme::surface(
+                                    ui.painter(),
+                                    rect,
+                                    theme::RADIUS_SMALL,
+                                    accent.gamma_multiply(0.18),
+                                    0.0,
+                                    0.0,
+                                );
                                 let initial = item
                                     .app
                                     .chars()
@@ -169,7 +187,7 @@ pub fn ui(
                                         egui::RichText::new(crate::arabic::shape(
                                             &theme::preview_line(title),
                                         ))
-                                        .size(13.0)
+                                        .size(theme::TYPE_BODY)
                                         .strong()
                                         .color(theme::text()),
                                         text_w,
@@ -206,14 +224,16 @@ pub fn ui(
                                         let hover = ui
                                             .ctx()
                                             .animate_bool(resp.id.with("h"), pointer_in_trash);
+                                        let press = ui.ctx().animate_bool(
+                                            resp.id.with("p"),
+                                            pointer_in_trash
+                                                && ui.ctx().input(|i| i.pointer.primary_down()),
+                                        );
                                         if hover > 0.01 {
                                             ui.painter().circle_filled(
                                                 rect.center(),
-                                                11.0,
-                                                egui::Color32::from_rgba_unmultiplied(
-                                                    255, 69, 58, 56,
-                                                )
-                                                .gamma_multiply(hover),
+                                                11.0 - press * 1.0,
+                                                theme::danger().gamma_multiply(0.22 * hover),
                                             );
                                         }
                                         icons::draw(
@@ -234,7 +254,7 @@ pub fn ui(
                                         theme::label(
                                             ui,
                                             egui::RichText::new(&item.time_hhmm)
-                                                .size(10.5)
+                                                .size(theme::TYPE_SECTION)
                                                 .color(theme::text_faint()),
                                         );
                                     },
@@ -253,6 +273,20 @@ pub fn ui(
                     egui::Sense::click(),
                 );
                 let card_resp = theme::pointer(card_resp);
+                let over_trash = ui.ctx().input(|i| {
+                    i.pointer
+                        .hover_pos()
+                        .map(|pos| trash_rect.expand(3.0).contains(pos))
+                        .unwrap_or(false)
+                });
+                let hover_v = ui.ctx().animate_bool(
+                    ui.id().with(("notif-hover", item.id)),
+                    card_resp.hovered() && !over_trash,
+                );
+                ui.memory_mut(|m| {
+                    m.data
+                        .insert_temp(ui.id().with(("notif-hover-v", item.id)), hover_v)
+                });
                 if card_resp.clicked() {
                     let pos = card_resp
                         .interact_pointer_pos()
@@ -268,7 +302,7 @@ pub fn ui(
                         }
                     }
                 }
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_SM - 2.0);
             }
             if let Some((app_id, app)) = open_item {
                 let _ = cmd.send(NotifCmd::Open { app_id, app });
@@ -289,7 +323,7 @@ fn preview_paragraph(ui: &mut egui::Ui, body: &str, width: f32) {
     let text = crate::arabic::shape(&theme::preview_line(body));
     let mut job = egui::text::LayoutJob::simple(
         text,
-        egui::FontId::proportional(12.0),
+        egui::FontId::proportional(theme::TYPE_DIM),
         theme::text_dim(),
         width,
     );

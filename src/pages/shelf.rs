@@ -143,8 +143,8 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
     let hovering_files = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
 
     ui.horizontal(|ui| {
-        icons::ui_icon(ui, icons::SAFE, 19.0, accent);
-        ui.add_space(2.0);
+        icons::ui_icon(ui, icons::SAFE, theme::ICON_LG, accent);
+        ui.add_space(theme::SPACE_XS / 2.0);
         theme::label(ui, theme::title("Shelf"));
         if !shelf.items.is_empty() {
             theme::label(ui, theme::dim(&format!("· {}", shelf.items.len())));
@@ -154,13 +154,21 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                 let (rect, resp) =
                     ui.allocate_exact_size(egui::vec2(70.0, 28.0), egui::Sense::click());
                 let resp = theme::pointer(resp);
-                ui.painter()
-                    .rect_filled(rect, 14.0, theme::card_hover().gamma_multiply(0.7));
+                let (hover, press) = theme::interaction(ui, &resp);
+                theme::surface(
+                    ui.painter(),
+                    rect,
+                    theme::RADIUS_MEDIUM,
+                    theme::card_hover().gamma_multiply(0.55 + hover * 0.55),
+                    hover,
+                    press,
+                );
+                theme::focus_ring(ui.painter(), rect, theme::RADIUS_MEDIUM, &resp, accent);
                 ui.painter().text(
                     rect.center(),
                     egui::Align2::CENTER_CENTER,
                     "Clear",
-                    egui::FontId::proportional(12.5),
+                    egui::FontId::proportional(theme::TYPE_LABEL),
                     theme::text(),
                 );
                 if resp.clicked() {
@@ -169,17 +177,17 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
             }
         });
     });
-    ui.add_space(4.0);
+    ui.add_space(theme::SPACE_XS);
     if !shelf.note.is_empty() {
         ui.add_space(2.0);
         theme::label(
             ui,
             egui::RichText::new(crate::arabic::shape(&shelf.note))
-                .size(11.5)
+                .size(theme::TYPE_CAPTION)
                 .color(theme::warning()),
         );
     }
-    ui.add_space(8.0);
+    ui.add_space(theme::SPACE_SM);
 
     if shelf.items.is_empty() {
         // v18: soft surface, NO bordered/dashed box. Big vault
@@ -189,17 +197,37 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
             egui::Sense::hover(),
         );
         let fill = if hovering_files {
-            accent.gamma_multiply(0.16)
+            accent.gamma_multiply(0.15)
         } else {
             theme::card()
         };
-        ui.painter().rect_filled(rect, 20.0, fill);
+        theme::surface(
+            ui.painter(),
+            rect,
+            20.0,
+            fill,
+            if hovering_files { 1.0 } else { 0.0 },
+            0.0,
+        );
+        if hovering_files {
+            ui.painter().rect_stroke(
+                rect,
+                20.0,
+                egui::Stroke::new(theme::BORDER_W, accent.gamma_multiply(0.6)),
+                egui::StrokeKind::Inside,
+            );
+        }
         let disc = egui::Rect::from_center_size(
             egui::pos2(rect.center().x, rect.center().y - 18.0),
             egui::vec2(56.0, 56.0),
         );
         ui.painter()
-            .circle_filled(disc.center(), 28.0, accent.gamma_multiply(0.18));
+            .circle_filled(disc.center(), 28.0, accent.gamma_multiply(0.16));
+        ui.painter().circle_stroke(
+            disc.center(),
+            27.5,
+            egui::Stroke::new(theme::BORDER_W_THIN, accent.gamma_multiply(0.35)),
+        );
         icons::draw(ui.painter(), disc.center(), icons::SAFE, 34.0, accent);
         ui.painter().text(
             egui::pos2(rect.center().x, rect.center().y + 30.0),
@@ -209,7 +237,7 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
             } else {
                 "Drop files here"
             },
-            egui::FontId::proportional(13.0),
+            egui::FontId::proportional(theme::TYPE_BODY),
             theme::text_dim(),
         );
         return;
@@ -237,11 +265,16 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                         let (rect, resp) =
                             ui.allocate_exact_size(egui::vec2(tile_w, tile_h), egui::Sense::drag());
                         let resp = theme::pointer(resp);
-                        let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-                        ui.painter().rect_filled(
+                        let (hover, press) = theme::interaction(ui, &resp);
+                        let drag = if resp.dragged() { 1.0 } else { 0.0 };
+                        theme::surface(
+                            ui.painter(),
                             rect,
-                            16.0,
-                            theme::card().gamma_multiply(1.0 + hover * 0.9),
+                            theme::RADIUS_LARGE,
+                            theme::card()
+                                .lerp_to_gamma(theme::card_hover(), (hover + drag).min(1.0)),
+                            hover,
+                            press,
                         );
                         if resp.drag_started() {
                             crate::win::start_file_drag(&item.stored);
@@ -251,8 +284,14 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                             egui::pos2(rect.center().x, rect.min.y + 30.0),
                             egui::vec2(44.0, 44.0),
                         );
-                        ui.painter()
-                            .rect_filled(av, 13.0, accent.gamma_multiply(0.18));
+                        theme::surface(
+                            ui.painter(),
+                            av,
+                            13.0,
+                            accent.gamma_multiply(0.16),
+                            0.0,
+                            0.0,
+                        );
                         let ext = item
                             .name
                             .rsplit('.')
@@ -271,7 +310,7 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                             av.center(),
                             egui::Align2::CENTER_CENTER,
                             ext,
-                            egui::FontId::proportional(12.0),
+                            egui::FontId::proportional(theme::TYPE_DIM),
                             accent,
                         );
                         // Name (one cropped line) + size under it.
@@ -286,7 +325,7 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                         theme::one_line(
                             &mut name_ui,
                             egui::RichText::new(crate::arabic::shape(&item.name))
-                                .size(11.5)
+                                .size(theme::TYPE_CAPTION)
                                 .strong()
                                 .color(theme::text()),
                             tile_w - 10.0,
@@ -295,7 +334,7 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                             egui::pos2(rect.center().x, rect.min.y + 82.0),
                             egui::Align2::CENTER_CENTER,
                             fmt_size(item.size),
-                            egui::FontId::proportional(10.5),
+                            egui::FontId::proportional(theme::TYPE_SECTION),
                             theme::text_faint(),
                         );
                         // X on the tile corner: remove from shelf.
@@ -310,7 +349,10 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                         let x_resp = ui.interact(x_rect, resp.id.with("x"), egui::Sense::click());
                         let x_resp = theme::pointer(x_resp);
                         let x_hover = ui.ctx().animate_bool(resp.id.with("xh"), x_resp.hovered());
-                        let radius = 9.0 + x_hover * 2.0;
+                        let x_press = ui
+                            .ctx()
+                            .animate_bool(resp.id.with("xp"), x_resp.is_pointer_button_down_on());
+                        let radius = 9.0 + x_hover * 2.0 - x_press * 1.0;
                         let disc = egui::Color32::from_rgba_unmultiplied(
                             (38.0 + x_hover * (255.0 - 38.0)) as u8,
                             (38.0 + x_hover * (69.0 - 38.0)) as u8,
@@ -338,7 +380,7 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                         }
                     }
                 });
-                ui.add_space(10.0);
+                ui.add_space(theme::SPACE_SM + 2.0);
             }
         });
     if let Some(idx) = remove {

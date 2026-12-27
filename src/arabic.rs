@@ -28,7 +28,13 @@ pub fn shape(s: &str) -> String {
         if i > 0 {
             out.push('\n');
         }
-        out.push_str(&bidi.reorder_line(para, para.range.clone()));
+        // Paragraph ranges include the trailing newline, and
+        // reordering an RTL paragraph drags it to the front —
+        // strip it and let the join above re-add exactly one.
+        let range = para.range.clone();
+        let text = &reshaped[range.clone()];
+        let end = range.start + text.trim_end_matches(['\n', '\r']).len();
+        out.push_str(&bidi.reorder_line(para, range.start..end));
     }
     if out.is_empty() {
         reshaped
@@ -39,7 +45,7 @@ pub fn shape(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::shape;
+    use super::{has_arabic, shape};
 
     fn codepoints(s: &str) -> Vec<u32> {
         s.chars().map(|c| c as u32).collect()
@@ -79,6 +85,44 @@ mod tests {
         // so visually it sits on the left.
         let out = shape("شربت ✓");
         assert!(out.starts_with('✓'), "got: {out}");
+    }
+
+    #[test]
+    fn detects_arabic_blocks_only() {
+        assert!(has_arabic("اشرب"));
+        assert!(has_arabic("mixed اشرب text"));
+        assert!(has_arabic("\u{0750}")); // Arabic Supplement
+        assert!(has_arabic("\u{08A0}")); // Arabic Extended-A
+        assert!(has_arabic("\u{FE8D}")); // presentation form
+        assert!(!has_arabic(""));
+        assert!(!has_arabic("Hello 123 ✓ 🎵"));
+        assert!(!has_arabic("שלום")); // Hebrew is not shaped here
+    }
+
+    #[test]
+    fn empty_and_passthrough_inputs() {
+        assert_eq!(shape(""), "");
+        assert_eq!(shape("  \n  "), "  \n  ");
+        assert_eq!(shape("🎵 12:30"), "🎵 12:30");
+    }
+
+    #[test]
+    fn multiline_arabic_keeps_line_breaks() {
+        let out = shape("اشرب مية\nاشرب مية");
+        assert_eq!(out.matches('\n').count(), 1, "got: {out}");
+        let (first, second) = out.split_once('\n').unwrap();
+        assert_eq!(first, second);
+        assert!(!first.is_empty());
+    }
+
+    #[test]
+    fn latin_runs_survive_inside_arabic() {
+        let out = shape("اشرب مية Spotify الآن");
+        assert!(out.contains("Spotify"), "got: {out}");
+        assert!(
+            out.chars().all(|c| !matches!(c as u32, 0x0621..=0x064A)),
+            "unjoined letters remain: {out}"
+        );
     }
 
     #[test]

@@ -272,6 +272,82 @@ impl ArtTracker {
     }
 }
 
+/// Bounded-cache eviction (audit P-1, pure, unit-tested).
+/// `order` is insertion order (oldest first) for a cache keyed
+/// by `String`; returns the keys to remove so at most `cap`
+/// entries remain. Keys in `protected` (currently displayed)
+/// are evicted only if everything left is protected, so a
+/// visible icon is never dropped while a stale one survives.
+/// `order` is updated in place to the surviving keys.
+pub fn evict_to_cap(
+    order: &mut std::collections::VecDeque<String>,
+    cap: usize,
+    protected: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    let mut evicted = Vec::new();
+    while order.len() > cap {
+        // Oldest unprotected key first; fall back to oldest.
+        let idx = order
+            .iter()
+            .position(|k| !protected.contains(k))
+            .unwrap_or(0);
+        if let Some(key) = order.remove(idx) {
+            evicted.push(key);
+        } else {
+            break;
+        }
+    }
+    evicted
+}
+
+/// Idle repaint policy (audit P-2, pure, unit-tested).
+/// Returns milliseconds until the next repaint is needed;
+/// 0 = repaint immediately (animation in flight).
+///
+/// The collapsed pill used to repaint every 50 ms forever so
+/// hover/reveal could be polled through click-through. That
+/// polling now happens in a cursor-watcher thread that wakes
+/// the UI on approach (win::spawn_cursor_watcher), and worker
+/// channels wake the UI on real events, so collapsed idle
+/// only needs a 1 s clock tick. Fast cadences remain exactly
+/// where something visibly moves or is being interacted with:
+/// cursor near the pill (hover intent), music equalizer /
+/// idle mascot beats, expanded pages, and precise deadlines
+/// (peek expiry, hover dwell/leave, timer finish, water due,
+/// auto-hide) which always win over the baseline.
+pub fn repaint_delay_ms(
+    animating: bool,
+    expanded: bool,
+    hidden: bool,
+    cursor_near: bool,
+    beats: bool,
+    nearest_deadline_ms: Option<u64>,
+) -> u64 {
+    if animating {
+        return 0;
+    }
+    let mut delay = if hidden {
+        // Tray-hidden: nothing is visible; tray/worker events
+        // and deadlines still wake the UI immediately.
+        5_000
+    } else if expanded {
+        150
+    } else if cursor_near {
+        50
+    } else {
+        1_000
+    };
+    if beats && !expanded && !hidden {
+        delay = delay.min(80);
+    }
+    if let Some(deadline) = nearest_deadline_ms {
+        // Floor guards against a busy loop if a deadline is
+        // already past but its handler is gated this frame.
+        delay = delay.min(deadline.max(16));
+    }
+    delay
+}
+
 /// FNV-1a content hash; never 0 for non-empty input we accept
 /// (0 is reserved for "no art yet").
 pub fn art_hash(bytes: &[u8]) -> u64 {
@@ -406,5 +482,62 @@ mod session_and_layout_tests {
         assert_eq!(layout_label(0x0409), Some("EN"));
         assert_eq!(layout_label(0x0c01), Some("عربي")); // ar-EG
         assert_eq!(layout_label(0x9999), None);
+    }
+}
+
+#[cfg(test)]
+mod perf_logic_tests {
+    use super::*;
+    use std::collections::{HashSet, VecDeque};
+
+    #[test]
+    fn cache_evicts_oldest_unprotected_first() {
+        let mut order: VecDeque<String> =
+            ["a", "b", "c", "d"].iter().map(|s| s.to_string()).collect();
+        let protected: HashSet<String> = ["a".to_string()].into_iter().collect();
+        let evicted = evict_to_cap(&mut order, 2, &protected);
+        assert_eq!(evicted, vec!["b".to_string(), "c".to_string()]);
+        assert_eq!(
+            order.iter().cloned().collect::<Vec<_>>(),
+            vec!["a".to_string(), "d".to_string()]
+        );
+        // Under cap: nothing evicted.
+        assert!(evict_to_cap(&mut order, 32, &protected).is_empty());
+        // All protected: still bounded, oldest goes.
+        let all: HashSet<String> = order.iter().cloned().collect();
+        assert_eq!(evict_to_cap(&mut order, 1, &all), vec!["a".to_string()]);
+    }
+
+    #[test]
+    fn collapsed_idle_repaints_once_a_second() {
+        // Collapsed, cursor far, nothing moving: 1s clock tick.
+        assert_eq!(
+            repaint_delay_ms(false, false, false, false, false, None),
+            1_000
+        );
+        // Cursor approaching: hover-intent polling resumes.
+        assert_eq!(repaint_delay_ms(false, false, false, true, false, None), 50);
+        // Equalizer/mascot beats.
+        assert_eq!(repaint_delay_ms(false, false, false, false, true, None), 80);
+        // Animation always wins.
+        assert_eq!(repaint_delay_ms(true, false, false, false, false, None), 0);
+        // Expanded baseline unchanged; hidden slowest.
+        assert_eq!(
+            repaint_delay_ms(false, true, false, false, false, None),
+            150
+        );
+        assert_eq!(
+            repaint_delay_ms(false, false, true, false, false, None),
+            5_000
+        );
+        // A precise deadline beats every baseline, with a floor.
+        assert_eq!(
+            repaint_delay_ms(false, false, false, false, false, Some(120)),
+            120
+        );
+        assert_eq!(
+            repaint_delay_ms(false, false, false, false, false, Some(0)),
+            16
+        );
     }
 }

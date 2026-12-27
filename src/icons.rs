@@ -31,11 +31,13 @@ pub const MIC: Icon = data::MIC;
 pub const KEYBOARD: Icon = data::KEYBOARD;
 pub const GLOBE: Icon = data::GLOBE;
 pub const SNOOZE: Icon = data::SNOOZE;
+#[allow(dead_code)]
 pub const ERASER: Icon = data::ERASER;
 pub const CLOCK: Icon = data::CLOCK;
 pub const TIMER: Icon = data::TIMER;
 pub const LIGHTNING: Icon = data::LIGHTNING;
 pub const GRID: Icon = data::GRID;
+#[allow(dead_code)]
 pub const BOX: Icon = data::BOX;
 pub const PLUS: Icon = data::PLUS;
 pub const SAFE: Icon = data::SAFE;
@@ -54,8 +56,9 @@ pub fn battery(percent: Option<u8>, charging: bool) -> Icon {
 }
 
 /// Draw an icon centered at `center`, `size` px tall (24-unit
-/// grid). Stroke is 1.7 grid units: ~1.1px at 16px, ~1.4px at
-/// 20px, so glyphs stay thin and open instead of blobbing.
+/// grid). Stroke is optically scaled (1.55 grid units, clamped
+/// 0.9..=2.0px): small glyphs stay open instead of blobbing,
+/// large ones do not turn spindly.
 /// Each polyline is one egui line shape (round joins from the
 /// tessellator); v4 drew a filled circle at every flattened
 /// point, which is what made icons look fat at small sizes.
@@ -68,7 +71,7 @@ pub fn draw(
 ) {
     let scale = size / 24.0;
     let origin = egui::pos2(center.x - 12.0 * scale, center.y - 12.0 * scale);
-    let width = (1.7 * scale).clamp(1.0, 2.2);
+    let width = (1.55 * scale).clamp(0.9, 2.0);
     let stroke = egui::Stroke::new(width, color);
     for poly in icon {
         let pts: Vec<egui::Pos2> = poly
@@ -77,6 +80,9 @@ pub fn draw(
             .collect();
         if pts.len() >= 2 {
             painter.add(egui::Shape::line(pts, stroke));
+        } else if let Some(pt) = pts.first() {
+            // Single-point polyline = a dot (e.g. bell clapper).
+            painter.circle_filled(*pt, width * 0.75, color);
         }
     }
 }

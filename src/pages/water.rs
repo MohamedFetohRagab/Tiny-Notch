@@ -39,13 +39,18 @@ pub fn ui(
         .show(ui, |ui| {
             ui.set_width(ui.available_width() - 6.0);
             ui.vertical_centered(|ui| {
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_SM - 2.0);
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(52.0, 52.0), egui::Sense::hover());
                 ui.painter()
-                    .circle_filled(rect.center(), 26.0, accent.gamma_multiply(0.16));
+                    .circle_filled(rect.center(), 26.0, accent.gamma_multiply(0.14));
+                ui.painter().circle_stroke(
+                    rect.center(),
+                    25.5,
+                    egui::Stroke::new(theme::BORDER_W_THIN, accent.gamma_multiply(0.35)),
+                );
                 icons::draw(ui.painter(), rect.center(), icons::DROP, 25.0, accent);
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_SM - 2.0);
                 theme::label(
                     ui,
                     egui::RichText::new("Drink water".to_string())
@@ -53,7 +58,7 @@ pub fn ui(
                         .strong()
                         .color(theme::text()),
                 );
-                ui.add_space(10.0);
+                ui.add_space(theme::SPACE_SM + 2.0);
                 theme::card_frame().show(ui, |ui| {
                     ui.set_width(300.0);
                     theme::row(ui, "Reminder", |ui| {
@@ -62,22 +67,17 @@ pub fn ui(
                             water.reset(cfg);
                         }
                     });
-                    ui.add_space(10.0);
+                    ui.add_space(theme::SPACE_SM + 2.0);
                     ui.horizontal(|ui| {
+                        ui.set_min_height(28.0);
                         theme::label(ui, theme::body("Every"));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             theme::label(
                                 ui,
                                 theme::dim(&format!("{} min", cfg.water_interval_minutes)),
                             );
-                            if theme::pointer(
-                                ui.add_sized(
-                                    [150.0, 20.0],
-                                    egui::Slider::new(&mut cfg.water_interval_minutes, 5..=180)
-                                        .show_value(false),
-                                ),
-                            )
-                            .changed()
+                            if theme::slider(ui, &mut cfg.water_interval_minutes, 5..=180, accent)
+                                .changed()
                             {
                                 changed = true;
                                 water.reset(cfg);
@@ -90,11 +90,11 @@ pub fn ui(
                         .next_due
                         .saturating_duration_since(Instant::now())
                         .as_secs();
-                    ui.add_space(9.0);
+                    ui.add_space(theme::SPACE_SM);
                     ui.horizontal(|ui| {
                         let total = 150.0;
                         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
-                        icons::ui_icon(ui, icons::CLOCK, 14.0, theme::text_faint());
+                        icons::ui_icon(ui, icons::CLOCK, theme::ICON_SM, theme::text_faint());
                         theme::label(
                             ui,
                             theme::dim(&format!("Next reminder in {}:{:02}", left / 60, left % 60)),
@@ -109,34 +109,47 @@ pub fn ui(
                     let (rect, resp) =
                         ui.allocate_exact_size(egui::vec2(120.0, 40.0), egui::Sense::click());
                     let resp = theme::pointer(resp);
-                    ui.painter().rect_filled(rect, 20.0, accent);
+                    let (hover, press) = theme::interaction(ui, &resp);
+                    theme::surface(
+                        ui.painter(),
+                        rect,
+                        20.0,
+                        accent.gamma_multiply(0.94 + hover * 0.10 - press * 0.06),
+                        hover,
+                        press,
+                    );
+                    theme::focus_ring(ui.painter(), rect, 20.0, &resp, accent);
                     icons::draw(
                         ui.painter(),
                         egui::pos2(rect.min.x + 26.0, rect.center().y),
                         icons::CHECK,
                         15.0,
-                        egui::Color32::BLACK,
+                        theme::on_accent(accent),
                     );
                     ui.painter().text(
                         egui::pos2(rect.center().x + 10.0, rect.center().y),
                         egui::Align2::CENTER_CENTER,
                         "Drink",
                         egui::FontId::proportional(15.0),
-                        egui::Color32::BLACK,
+                        theme::on_accent(accent),
                     );
                     if resp.clicked() {
                         water.reset(cfg);
                     }
-                    ui.add_space(10.0);
+                    ui.add_space(theme::SPACE_SM + 2.0);
                     let (rect, resp) =
                         ui.allocate_exact_size(egui::vec2(120.0, 40.0), egui::Sense::click());
                     let resp = theme::pointer(resp);
-                    let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-                    ui.painter().rect_filled(
+                    let (hover, press) = theme::interaction(ui, &resp);
+                    theme::surface(
+                        ui.painter(),
                         rect,
                         20.0,
-                        theme::card_hover().gamma_multiply(0.7 + hover * 0.6),
+                        theme::card_hover().gamma_multiply(0.65 + hover * 0.55),
+                        hover,
+                        press,
                     );
+                    theme::focus_ring(ui.painter(), rect, 20.0, &resp, accent);
                     icons::draw(
                         ui.painter(),
                         egui::pos2(rect.min.x + 24.0, rect.center().y),
@@ -155,7 +168,7 @@ pub fn ui(
                         water.snooze(5);
                     }
                 });
-                ui.add_space(6.0);
+                ui.add_space(theme::SPACE_SM - 2.0);
             });
         });
     changed

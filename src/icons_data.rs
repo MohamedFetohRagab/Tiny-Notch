@@ -521,6 +521,7 @@ pub const SNOOZE: &[&[(f32, f32)]] = &[&[
     (16.78, 5.78),
     (18.30, 6.30),
 ]];
+#[allow(dead_code)]
 pub const ERASER: &[&[(f32, f32)]] = &[
     &[
         (7.00, 20.00),
@@ -760,6 +761,7 @@ pub const GRID: &[&[(f32, f32)]] = &[
         (14.0, 14.0),
     ],
 ];
+#[allow(dead_code)]
 pub const BOX: &[&[(f32, f32)]] = &[
     &[
         (3.0, 8.0),

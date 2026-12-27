@@ -526,7 +526,7 @@ fn kill_running() {
     }
 }
 
-fn schedule_self_delete(dir: &PathBuf) {
+fn schedule_self_delete(dir: &std::path::Path) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -551,7 +551,7 @@ fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn create_shortcut(target: &PathBuf) -> Result<(), String> {
+fn create_shortcut(target: &std::path::Path) -> Result<(), String> {
     #[cfg(windows)]
     unsafe {
         use windows::core::*;
@@ -593,7 +593,7 @@ fn reg_set_string(key: windows::Win32::System::Registry::HKEY, name: &str, value
     }
 }
 
-fn register_uninstall_entry(dir: &PathBuf) -> Result<(), String> {
+fn register_uninstall_entry(dir: &std::path::Path) -> Result<(), String> {
     #[cfg(windows)]
     unsafe {
         use windows::core::w;
@@ -664,7 +664,7 @@ fn unregister_uninstall_entry() {
     }
 }
 
-fn set_run_key(enable: bool, exe: &PathBuf) {
+fn set_run_key(enable: bool, exe: &std::path::Path) {
     #[cfg(windows)]
     unsafe {
         use windows::core::w;

@@ -631,7 +631,7 @@ mod imp {
         // (alpha = 0 would be click-through on a layered window).
         let total = (pen.w * pen.h * 4) as usize;
         let px = std::slice::from_raw_parts_mut(pen.bits, total);
-        for chunk in px.chunks_exact_mut(4) {
+        for chunk in px.as_chunks_mut::<4>().0 {
             chunk[0] = 0;
             chunk[1] = 0;
             chunk[2] = 0;

@@ -5,6 +5,22 @@ iteratively on a real Windows machine.
 
 ## 1.0.0
 
+- Internal module split, no behavior change: the former
+  single `win.rs` is now `src/win/` (`window`, `media`,
+  `notifications`, `devices`, `system`, `tray`, `shell`,
+  `common`), and `app.rs` gained `src/app/` (`animation`,
+  `peeks`, `pill`). Non-Windows stubs are preserved.
+- Lyrics parser hardened against malformed LRCLIB responses:
+  input, line, stamp, and text-length caps; absurd timestamps
+  (overflow/infinite, out-of-range seconds) rejected; search
+  hits and JSON body size bounded. Expanded unit tests for
+  lyrics, Arabic shaping, idle GIF timing, and the logger —
+  including a fix for multiline Arabic text gaining a spurious
+  blank line.
+- CI: new `windows-latest` job runs `cargo test` + clippy
+  natively (tests cannot run on Linux; advisory until its
+  first green run), and `cargo audit` now gates the Linux
+  cross-compile job alongside fmt/clippy/import checks.
 - File logger at `%APPDATA%\TinyNotch\log.txt` (256 KiB
   rotation, panic hook, no sensitive content): startup,
   config failures, worker/registry/tray failures are now
