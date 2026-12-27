@@ -97,7 +97,9 @@ mod imp {
 
     unsafe fn run() {
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-        let Ok(hmodule) = GetModuleHandleW(None) else { return };
+        let Ok(hmodule) = GetModuleHandleW(None) else {
+            return;
+        };
         let hinstance: HINSTANCE = hmodule.into();
         let class_name = w!("TinyNotchPen");
         let cursor = LoadCursorW(None, IDC_CROSS).unwrap_or_default();
@@ -115,7 +117,11 @@ mod imp {
         let h = GetSystemMetrics(SM_CYSCREEN);
         let screen_dc = GetDC(None);
         let dpi = GetDeviceCaps(Some(screen_dc), LOGPIXELSX) as f32;
-        let scale = if dpi > 0.0 { (dpi / 96.0).clamp(1.0, 2.5) } else { 1.0 };
+        let scale = if dpi > 0.0 {
+            (dpi / 96.0).clamp(1.0, 2.5)
+        } else {
+            1.0
+        };
 
         // 32bpp top-down DIB section we rasterize into.
         let bmi = BITMAPINFO {
@@ -131,7 +137,8 @@ mod imp {
             ..Default::default()
         };
         let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
-        let Ok(bitmap) = CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
+        let Ok(bitmap) =
+            CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
         else {
             let _ = ReleaseDC(None, screen_dc);
             return;
@@ -162,8 +169,7 @@ mod imp {
             buttons: Vec::new(),
             color: 0,
             width: f32::from_bits(PEN_WIDTH_BITS.load(Ordering::SeqCst)).clamp(1.0, 16.0),
-            eraser_size: f32::from_bits(ERASER_SIZE_BITS.load(Ordering::SeqCst))
-                .clamp(20.0, 200.0),
+            eraser_size: f32::from_bits(ERASER_SIZE_BITS.load(Ordering::SeqCst)).clamp(20.0, 200.0),
             eraser: false,
             drawing: false,
             erase_drag: false,
@@ -234,7 +240,7 @@ mod imp {
                 LRESULT(0)
             }
             WM_SETCURSOR => {
-                // Hand/pointer over toolbar buttons (colors, +/-, 
+                // Hand/pointer over toolbar buttons (colors, +/-,
                 // eraser, clear, close), crosshair over the canvas.
                 if !pen_ptr.is_null() {
                     let pen = &mut *pen_ptr;
@@ -276,8 +282,7 @@ mod imp {
                                         .store(pen.eraser_size.to_bits(), Ordering::SeqCst);
                                 } else {
                                     pen.width = (pen.width - 1.0).max(1.0);
-                                    PEN_WIDTH_BITS
-                                        .store(pen.width.to_bits(), Ordering::SeqCst);
+                                    PEN_WIDTH_BITS.store(pen.width.to_bits(), Ordering::SeqCst);
                                 }
                             }
                             Action::Thicker => {
@@ -287,8 +292,7 @@ mod imp {
                                         .store(pen.eraser_size.to_bits(), Ordering::SeqCst);
                                 } else {
                                     pen.width = (pen.width + 1.0).min(16.0);
-                                    PEN_WIDTH_BITS
-                                        .store(pen.width.to_bits(), Ordering::SeqCst);
+                                    PEN_WIDTH_BITS.store(pen.width.to_bits(), Ordering::SeqCst);
                                 }
                             }
                             Action::Eraser => pen.eraser = !pen.eraser,
@@ -316,7 +320,15 @@ mod imp {
                 SetCapture(hwnd);
                 stamp(pen, x, y);
                 let r = stroke_radius(pen) as i32 + 3;
-                present_dirty(pen, RECT { left: x - r, top: y - r, right: x + r, bottom: y + r });
+                present_dirty(
+                    pen,
+                    RECT {
+                        left: x - r,
+                        top: y - r,
+                        right: x + r,
+                        bottom: y + r,
+                    },
+                );
                 LRESULT(0)
             }
             WM_MOUSEMOVE => {
@@ -391,16 +403,13 @@ mod imp {
         }
     }
 
-
     /// Dashed circle cursor = exact eraser footprint (v9 user
     /// request: "دايرة وال border متاعها dashed ... انا بمسح ايه").
     /// Monochrome cursor with invert pixels (AND=1,XOR=1) so the
     /// dashed ring is visible over any background; hotspot is
     /// the circle center. Diameter matches the erase stamp.
     unsafe fn eraser_cursor(pen: &mut Pen) -> HCURSOR {
-        let diam = eraser_diameter(pen)
-            .round()
-            .clamp(12.0, 256.0) as i32;
+        let diam = eraser_diameter(pen).round().clamp(12.0, 256.0) as i32;
         if diam == pen.eraser_cursor_diam && !pen.eraser_cursor.is_invalid() {
             return pen.eraser_cursor;
         }
@@ -421,9 +430,7 @@ mod imp {
                 let on_ring = (d - r).abs() <= 1.0;
                 // 16 dashes around the circle.
                 let ang = dy.atan2(dx);
-                let dash = ((ang / std::f32::consts::PI * 8.0).floor() as i32)
-                    .rem_euclid(2)
-                    == 0;
+                let dash = ((ang / std::f32::consts::PI * 8.0).floor() as i32).rem_euclid(2) == 0;
                 let center_dot = d <= 1.2;
                 if (on_ring && dash) || center_dot {
                     let idx = y as usize * stride + (x / 8) as usize;
@@ -485,7 +492,12 @@ mod imp {
         for i in 0..COLORS.len() {
             let d = (34.0 * s) as i32;
             buttons.push((
-                RECT { left: x, top: cy - d / 2, right: x + d, bottom: cy + d / 2 },
+                RECT {
+                    left: x,
+                    top: cy - d / 2,
+                    right: x + d,
+                    bottom: cy + d / 2,
+                },
                 Action::Color(i),
             ));
             x += d + (2.0 * s) as i32;
@@ -495,7 +507,12 @@ mod imp {
         let push = |buttons: &mut Vec<(RECT, Action)>, x: &mut i32, w: f32, a: Action| {
             let bw = (w * s) as i32;
             buttons.push((
-                RECT { left: *x, top: cy - bh / 2, right: *x + bw, bottom: cy + bh / 2 },
+                RECT {
+                    left: *x,
+                    top: cy - bh / 2,
+                    right: *x + bw,
+                    bottom: cy + bh / 2,
+                },
                 a,
             ));
             *x += bw + (6.0 * s) as i32;
@@ -631,7 +648,10 @@ mod imp {
             for yy in (y - r)..=(y + r) {
                 for xx in (x - r)..=(x + r) {
                     if ((xx - x) as f32).hypot((yy - y) as f32) <= radius
-                        && xx >= 0 && yy >= 0 && xx < pen.w && yy < pen.h
+                        && xx >= 0
+                        && yy >= 0
+                        && xx < pen.w
+                        && yy < pen.h
                     {
                         let idx = ((yy * pen.w + xx) * 4) as usize;
                         let px = std::slice::from_raw_parts_mut(pen.bits.add(idx), 4);
@@ -663,15 +683,24 @@ mod imp {
         let s = pen.scale;
         let t = pen.toolbar;
         // Soft border + dark rounded bar.
-        let outer = RECT { left: t.left - 1, top: t.top - 1, right: t.right + 1, bottom: t.bottom + 1 };
+        let outer = RECT {
+            left: t.left - 1,
+            top: t.top - 1,
+            right: t.right + 1,
+            bottom: t.bottom + 1,
+        };
         fill_rounded(pen, outer, 18.0 * s, (255, 255, 255), 46);
         fill_rounded(pen, t, 17.0 * s, (16, 16, 20), 244);
 
         let font = CreateFontW(
             -(14.0 * s) as i32,
-            0, 0, 0,
+            0,
+            0,
+            0,
             600, // semibold
-            0, 0, 0,
+            0,
+            0,
+            0,
             FONT_CHARSET(1), // DEFAULT_CHARSET
             FONT_OUTPUT_PRECISION(0),
             FONT_CLIP_PRECISION(0),
@@ -769,7 +798,10 @@ mod imp {
                     255,
                 );
             }
-            let num_rect = RECT { top: rect.top + (14.0 * s) as i32, ..rect };
+            let num_rect = RECT {
+                top: rect.top + (14.0 * s) as i32,
+                ..rect
+            };
             let value = if pen.eraser {
                 pen.eraser_size as i32
             } else {
@@ -811,7 +843,10 @@ mod imp {
 
     unsafe fn present(pen: &Pen) {
         let dst = POINT { x: 0, y: 0 };
-        let size = SIZE { cx: pen.w, cy: pen.h };
+        let size = SIZE {
+            cx: pen.w,
+            cy: pen.h,
+        };
         let src = POINT { x: 0, y: 0 };
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
@@ -846,7 +881,10 @@ mod imp {
             return;
         }
         let dst = POINT { x: 0, y: 0 };
-        let size = SIZE { cx: pen.w, cy: pen.h };
+        let size = SIZE {
+            cx: pen.w,
+            cy: pen.h,
+        };
         let src = POINT { x: 0, y: 0 };
         let blend = BLENDFUNCTION {
             BlendOp: AC_SRC_OVER as u8,
