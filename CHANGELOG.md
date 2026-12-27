@@ -5,6 +5,10 @@ iteratively on a real Windows machine.
 
 ## 1.0.0
 
+- Lyrics feature removed completely (not provided by YouTube/Windows).
+- Seek bar sync fixed: timeline position aged by LastUpdatedTime.
+- Transport card/border removed; album art smaller.
+
 - Internal module split, no behavior change: the former
   single `win.rs` is now `src/win/` (`window`, `media`,
   `notifications`, `devices`, `system`, `tray`, `shell`,
