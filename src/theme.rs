@@ -75,7 +75,7 @@ pub fn warning() -> egui::Color32 {
 /// rim than the border, used sparingly (pill outline, cards).
 pub fn highlight() -> egui::Color32 {
     let b = palette().border;
-    egui::Color32::from_rgba_unmultiplied(b.0, b.1, b.2, ((b.3 as u16 * 9) / 5).min(132) as u8)
+    c((b.0, b.1, b.2, ((b.3 as u16 * 9) / 5).min(132) as u8))
 }
 
 pub const PAD: f32 = 18.0;
@@ -112,30 +112,16 @@ pub const STYLES: &[(&str, &str, Palette)] = &[
     // frosted variants that actually look good in egui.
     (
         "classic",
-        "Classic Black",
+        "Dark",
         Palette {
-            bg: (10, 10, 12, 255),
+            bg: (11, 12, 15, 255),
             card: (255, 255, 255, 20),
             card_hover: (255, 255, 255, 36),
             border: (255, 255, 255, 23),
             text: (255, 255, 255, 248),
             dim: (255, 255, 255, 170),
             faint: (255, 255, 255, 132),
-            accent: (56, 189, 248),
-        },
-    ),
-    (
-        "acrylic",
-        "Acrylic",
-        Palette {
-            bg: (27, 34, 45, 246),
-            card: (255, 255, 255, 27),
-            card_hover: (255, 255, 255, 45),
-            border: (210, 228, 248, 54),
-            text: (255, 255, 255, 252),
-            dim: (226, 238, 255, 215),
-            faint: (205, 222, 245, 175),
-            accent: (125, 211, 252),
+            accent: (255, 181, 71),
         },
     ),
     // v21 Glass, after the wyspa/Ripple Island screenshot the
@@ -147,7 +133,7 @@ pub const STYLES: &[(&str, &str, Palette)] = &[
     // and on the music page — the tint follows the song.
     (
         "glass",
-        "Glass",
+        "Tinted",
         Palette {
             bg: (40, 27, 30, 242),
             card: (255, 246, 240, 25),
@@ -157,20 +143,6 @@ pub const STYLES: &[(&str, &str, Palette)] = &[
             dim: (255, 240, 235, 205),
             faint: (255, 232, 224, 165),
             accent: (251, 191, 36),
-        },
-    ),
-    (
-        "midnight",
-        "Midnight Blue",
-        Palette {
-            bg: (8, 18, 40, 255),
-            card: (96, 165, 250, 30),
-            card_hover: (96, 165, 250, 50),
-            border: (147, 197, 253, 48),
-            text: (239, 246, 255, 252),
-            dim: (191, 219, 254, 205),
-            faint: (160, 200, 250, 165),
-            accent: (96, 165, 250),
         },
     ),
     (
@@ -185,20 +157,6 @@ pub const STYLES: &[(&str, &str, Palette)] = &[
             dim: (51, 65, 85, 220),
             faint: (90, 105, 128, 205),
             accent: (2, 132, 199),
-        },
-    ),
-    (
-        "sunset",
-        "Sunset",
-        Palette {
-            bg: (34, 16, 26, 255),
-            card: (251, 146, 60, 29),
-            card_hover: (251, 146, 60, 48),
-            border: (253, 186, 116, 49),
-            text: (255, 247, 237, 252),
-            dim: (254, 215, 170, 210),
-            faint: (240, 195, 150, 175),
-            accent: (251, 146, 60),
         },
     ),
 ];
@@ -229,8 +187,12 @@ pub fn style_accent() -> egui::Color32 {
     let a = palette().accent;
     egui::Color32::from_rgb(a.0, a.1, a.2)
 }
+/// Premultiply in gamma space. egui 0.31's `from_rgba_unmultiplied`
+/// converts through linear space, which made faint white cards
+/// render about three times brighter than designed.
 fn c(t: (u8, u8, u8, u8)) -> egui::Color32 {
-    egui::Color32::from_rgba_unmultiplied(t.0, t.1, t.2, t.3)
+    let m = |v: u8| ((v as u16 * t.3 as u16 + 127) / 255) as u8;
+    egui::Color32::from_rgba_premultiplied(m(t.0), m(t.1), m(t.2), t.3)
 }
 pub fn bg() -> egui::Color32 {
     c(palette().bg)
@@ -574,6 +536,22 @@ pub fn preview_line(s: &str) -> String {
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
+        .pipe_arabic_limit()
+}
+
+trait ArabicLimit {
+    fn pipe_arabic_limit(self) -> String;
+}
+impl ArabicLimit for String {
+    /// Cutting after bidi reordering loses the start of a sentence.
+    fn pipe_arabic_limit(self) -> String {
+        let arabic = self.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c));
+        if arabic && self.chars().count() > 40 {
+            self.chars().take(40).chain(['…']).collect()
+        } else {
+            self
+        }
+    }
 }
 
 /// v19 accent picker choices (Settings > Appearance). The
