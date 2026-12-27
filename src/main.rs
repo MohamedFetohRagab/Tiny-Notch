@@ -31,10 +31,7 @@ fn app_icon() -> egui::IconData {
 fn main() -> eframe::Result {
     log::init();
     log::install_panic_hook();
-    log::info(&format!(
-        "Tiny Notch {} starting",
-        env!("CARGO_PKG_VERSION")
-    ));
+    log::info(&format!("Brim {} starting", env!("CARGO_PKG_VERSION")));
     if win::already_running() {
         log::info("another instance is already running; exiting");
         return Ok(());
@@ -51,7 +48,7 @@ fn main() -> eframe::Result {
     let screen_pts = win::screen_width() as f32 / win::dpi_scale().max(0.5);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Tiny Notch")
+            .with_title("Brim")
             .with_icon(app_icon())
             .with_inner_size([theme::WIN_W, theme::WIN_H])
             // Flush against the top screen edge, like a real notch: y = 0.
@@ -70,7 +67,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     let result = eframe::run_native(
-        "Tiny Notch",
+        "Brim",
         options,
         Box::new(|cc| {
             let mut visuals = egui::Visuals::dark();
@@ -111,6 +108,6 @@ fn main() -> eframe::Result {
     // Config is flushed in NotchApp::on_exit / tray Quit
     // (audit R-5); this only records that the event loop
     // actually returned instead of the process vanishing.
-    log::info("Tiny Notch exiting");
+    log::info("Brim exiting");
     result
 }
