@@ -30,10 +30,10 @@ jobs:
         with:
           targets: x86_64-pc-windows-gnu
 
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-        with:
-          key: x86_64-pc-windows-gnu
+      # No cargo cache: a cache keyed only by target was shared
+      # between the old windows-latest runs and these ubuntu-latest
+      # runs, restoring incompatible target artifacts and failing
+      # the build. A clean build is a few minutes; reliability wins.
 
       # llvm-mingw provides the linker (x86_64-w64-mingw32-clang,
       # named in .cargo/config.toml), the archiver, and windres,
@@ -50,12 +50,12 @@ jobs:
           "$RUNNER_TEMP/llvm-mingw/bin/x86_64-w64-mingw32-windres" --version
 
       - name: Build app (release)
-        run: cargo build --release --target x86_64-pc-windows-gnu --bin tiny-notch
+        run: cargo build --release --locked --target x86_64-pc-windows-gnu --bin tiny-notch
 
       - name: Build installer (app embedded)
         env:
           TINY_NOTCH_EXE: ${{ github.workspace }}/target/x86_64-pc-windows-gnu/release/tiny-notch.exe
-        run: cargo build --release --target x86_64-pc-windows-gnu --bin tiny-notch-setup
+        run: cargo build --release --locked --target x86_64-pc-windows-gnu --bin tiny-notch-setup
 
       - name: Package zip
         run: |
