@@ -37,15 +37,24 @@ impl ShelfState {
         if meta.len() > MAX_FILE_BYTES {
             self.note = format!(
                 "{} is over 10 MB — shelf keeps small files only",
-                src.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+                src.file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_default()
             );
             return;
         }
         // v16 dedupe: same file (name+size+content hash) never
         // enters twice.
         let hash = content_hash(src);
-        let src_name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if self.items.iter().any(|i| i.name == src_name && i.size == meta.len() && i.hash == hash) {
+        let src_name = src
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        if self
+            .items
+            .iter()
+            .any(|i| i.name == src_name && i.size == meta.len() && i.hash == hash)
+        {
             self.note = format!("{src_name} is already in the shelf");
             return;
         }
@@ -68,7 +77,12 @@ impl ShelfState {
         match std::fs::copy(src, &stored) {
             Ok(_) => {
                 self.note.clear();
-                self.items.push(ShelfItem { name, size: meta.len(), hash, stored });
+                self.items.push(ShelfItem {
+                    name,
+                    size: meta.len(),
+                    hash,
+                    stored,
+                });
             }
             Err(_) => self.note = format!("Could not copy {name}"),
         }
@@ -76,21 +90,30 @@ impl ShelfState {
     fn remove(&mut self, idx: usize) {
         if idx < self.items.len() {
             let item = self.items.remove(idx);
-            let _ = std::fs::remove_file(item.stored);
+            if let Err(e) = std::fs::remove_file(&item.stored) {
+                crate::log::warn(&format!("shelf copy delete failed: {e}"));
+            }
         }
     }
     fn clear(&mut self) {
         for item in self.items.drain(..) {
-            let _ = std::fs::remove_file(item.stored);
+            if let Err(e) = std::fs::remove_file(&item.stored) {
+                crate::log::warn(&format!("shelf copy delete failed: {e}"));
+            }
         }
     }
 }
 
 /// FNV-1a content hash for shelf dedupe (name+size+hash).
 pub fn content_hash(path: &PathBuf) -> u64 {
-    let Ok(bytes) = std::fs::read(path) else { return 0 };
+    let Ok(bytes) = std::fs::read(path) else {
+        return 0;
+    };
     let mut h: u64 = 0xcbf29ce484222325;
-    for b in bytes { h ^= b as u64; h = h.wrapping_mul(0x100000001b3); }
+    for b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
     h
 }
 
@@ -108,7 +131,11 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
     // Files dropped anywhere on the expanded notch while the
     // Shelf page is open land here.
     let dropped: Vec<PathBuf> = ui.ctx().input(|i| {
-        i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect()
+        i.raw
+            .dropped_files
+            .iter()
+            .filter_map(|f| f.path.clone())
+            .collect()
     });
     for p in &dropped {
         shelf.add(p);
@@ -124,10 +151,18 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if !shelf.items.is_empty() {
-                let (rect, resp) = ui.allocate_exact_size(egui::vec2(70.0, 28.0), egui::Sense::click());
+                let (rect, resp) =
+                    ui.allocate_exact_size(egui::vec2(70.0, 28.0), egui::Sense::click());
                 let resp = theme::pointer(resp);
-                ui.painter().rect_filled(rect, 14.0, theme::card_hover().gamma_multiply(0.7));
-                ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Clear", egui::FontId::proportional(12.5), theme::text());
+                ui.painter()
+                    .rect_filled(rect, 14.0, theme::card_hover().gamma_multiply(0.7));
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Clear",
+                    egui::FontId::proportional(12.5),
+                    theme::text(),
+                );
                 if resp.clicked() {
                     shelf.clear();
                 }
@@ -137,7 +172,12 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
     ui.add_space(4.0);
     if !shelf.note.is_empty() {
         ui.add_space(2.0);
-        theme::label(ui, egui::RichText::new(crate::arabic::shape(&shelf.note)).size(11.5).color(egui::Color32::from_rgb(255, 159, 10)));
+        theme::label(
+            ui,
+            egui::RichText::new(crate::arabic::shape(&shelf.note))
+                .size(11.5)
+                .color(theme::warning()),
+        );
     }
     ui.add_space(8.0);
 
@@ -148,16 +188,27 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
             egui::vec2(ui.available_width(), 118.0),
             egui::Sense::hover(),
         );
-        let fill = if hovering_files { accent.gamma_multiply(0.16) } else { theme::card() };
+        let fill = if hovering_files {
+            accent.gamma_multiply(0.16)
+        } else {
+            theme::card()
+        };
         ui.painter().rect_filled(rect, 20.0, fill);
         let disc = egui::Rect::from_center_size(
-            egui::pos2(rect.center().x, rect.center().y - 18.0), egui::vec2(56.0, 56.0));
-        ui.painter().circle_filled(disc.center(), 28.0, accent.gamma_multiply(0.18));
+            egui::pos2(rect.center().x, rect.center().y - 18.0),
+            egui::vec2(56.0, 56.0),
+        );
+        ui.painter()
+            .circle_filled(disc.center(), 28.0, accent.gamma_multiply(0.18));
         icons::draw(ui.painter(), disc.center(), icons::SAFE, 34.0, accent);
         ui.painter().text(
             egui::pos2(rect.center().x, rect.center().y + 30.0),
             egui::Align2::CENTER_CENTER,
-            if hovering_files { "Release to add" } else { "Drop files here" },
+            if hovering_files {
+                "Release to add"
+            } else {
+                "Drop files here"
+            },
             egui::FontId::proportional(13.0),
             theme::text_dim(),
         );
@@ -187,7 +238,11 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                             ui.allocate_exact_size(egui::vec2(tile_w, tile_h), egui::Sense::drag());
                         let resp = theme::pointer(resp);
                         let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-                        ui.painter().rect_filled(rect, 16.0, theme::card().gamma_multiply(1.0 + hover * 0.9));
+                        ui.painter().rect_filled(
+                            rect,
+                            16.0,
+                            theme::card().gamma_multiply(1.0 + hover * 0.9),
+                        );
                         if resp.drag_started() {
                             crate::win::start_file_drag(&item.stored);
                         }
@@ -196,12 +251,29 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                             egui::pos2(rect.center().x, rect.min.y + 30.0),
                             egui::vec2(44.0, 44.0),
                         );
-                        ui.painter().rect_filled(av, 13.0, accent.gamma_multiply(0.18));
-                        let ext = item.name.rsplit('.').next().unwrap_or("")
-                            .chars().take(4).collect::<String>().to_uppercase();
-                        let ext = if ext.is_empty() || ext == item.name.to_uppercase() { "FILE".to_string() } else { ext };
-                        ui.painter().text(av.center(), egui::Align2::CENTER_CENTER, ext,
-                            egui::FontId::proportional(12.0), accent);
+                        ui.painter()
+                            .rect_filled(av, 13.0, accent.gamma_multiply(0.18));
+                        let ext = item
+                            .name
+                            .rsplit('.')
+                            .next()
+                            .unwrap_or("")
+                            .chars()
+                            .take(4)
+                            .collect::<String>()
+                            .to_uppercase();
+                        let ext = if ext.is_empty() || ext == item.name.to_uppercase() {
+                            "FILE".to_string()
+                        } else {
+                            ext
+                        };
+                        ui.painter().text(
+                            av.center(),
+                            egui::Align2::CENTER_CENTER,
+                            ext,
+                            egui::FontId::proportional(12.0),
+                            accent,
+                        );
                         // Name (one cropped line) + size under it.
                         let mut name_ui = ui.new_child(
                             egui::UiBuilder::new()
@@ -211,7 +283,14 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                                 ))
                                 .layout(egui::Layout::top_down(egui::Align::Center)),
                         );
-                        theme::one_line(&mut name_ui, egui::RichText::new(crate::arabic::shape(&item.name)).size(11.5).strong().color(theme::text()), tile_w - 10.0);
+                        theme::one_line(
+                            &mut name_ui,
+                            egui::RichText::new(crate::arabic::shape(&item.name))
+                                .size(11.5)
+                                .strong()
+                                .color(theme::text()),
+                            tile_w - 10.0,
+                        );
                         ui.painter().text(
                             egui::pos2(rect.center().x, rect.min.y + 82.0),
                             egui::Align2::CENTER_CENTER,
@@ -242,9 +321,18 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
                         ui.painter().circle_stroke(
                             x_rect.center(),
                             radius,
-                            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70)),
+                            egui::Stroke::new(
+                                1.0_f32,
+                                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+                            ),
                         );
-                        icons::draw(ui.painter(), x_rect.center(), icons::CLOSE, 10.5, egui::Color32::WHITE);
+                        icons::draw(
+                            ui.painter(),
+                            x_rect.center(),
+                            icons::CLOSE,
+                            10.5,
+                            egui::Color32::WHITE,
+                        );
                         if x_resp.clicked() {
                             remove = Some(idx);
                         }
@@ -257,7 +345,6 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
         shelf.remove(idx);
     }
 }
-
 
 #[cfg(test)]
 mod tests {
