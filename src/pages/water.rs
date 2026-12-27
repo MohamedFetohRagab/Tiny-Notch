@@ -46,7 +46,8 @@ pub fn ui(
                     .circle_filled(rect.center(), 26.0, accent.gamma_multiply(0.16));
                 icons::draw(ui.painter(), rect.center(), icons::DROP, 25.0, accent);
                 ui.add_space(6.0);
-                theme::label(ui, 
+                theme::label(
+                    ui,
                     egui::RichText::new("Drink water".to_string())
                         .size(20.0)
                         .strong()
@@ -65,13 +66,18 @@ pub fn ui(
                     ui.horizontal(|ui| {
                         theme::label(ui, theme::body("Every"));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            theme::label(ui, theme::dim(&format!("{} min", cfg.water_interval_minutes)));
-                            if theme::pointer(ui.add_sized(
+                            theme::label(
+                                ui,
+                                theme::dim(&format!("{} min", cfg.water_interval_minutes)),
+                            );
+                            if theme::pointer(
+                                ui.add_sized(
                                     [150.0, 20.0],
                                     egui::Slider::new(&mut cfg.water_interval_minutes, 5..=180)
                                         .show_value(false),
-                                ))
-                                .changed()
+                                ),
+                            )
+                            .changed()
                             {
                                 changed = true;
                                 water.reset(cfg);
@@ -89,14 +95,13 @@ pub fn ui(
                         let total = 150.0;
                         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
                         icons::ui_icon(ui, icons::CLOCK, 14.0, theme::text_faint());
-                        theme::label(ui, theme::dim(&format!(
-                            "Next reminder in {}:{:02}",
-                            left / 60,
-                            left % 60
-                        )));
+                        theme::label(
+                            ui,
+                            theme::dim(&format!("Next reminder in {}:{:02}", left / 60, left % 60)),
+                        );
                     });
                 }
-                ui.add_space(12.0);
+                ui.add_space(theme::SPACE_MD);
                 ui.horizontal(|ui| {
                     let total = 120.0 + 120.0 + 10.0;
                     ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
