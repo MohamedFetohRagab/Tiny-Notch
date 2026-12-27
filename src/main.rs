@@ -2,16 +2,17 @@
 
 mod app;
 mod arabic;
-mod theme;
 mod config;
 mod fonts;
 mod icons;
-mod idle_gif;
-mod lyrics;
 mod icons_data;
+mod idle_gif;
+mod log;
+mod lyrics;
 mod pages;
 mod pen_overlay;
 mod state;
+mod theme;
 mod win;
 
 use eframe::egui;
@@ -29,7 +30,14 @@ fn app_icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result {
+    log::init();
+    log::install_panic_hook();
+    log::info(&format!(
+        "Tiny Notch {} starting",
+        env!("CARGO_PKG_VERSION")
+    ));
     if win::already_running() {
+        log::info("another instance is already running; exiting");
         return Ok(());
     }
     // v9: ONE fixed-size transparent window for the app's whole
@@ -77,6 +85,10 @@ fn main() -> eframe::Result {
             cc.egui_ctx.all_styles_mut(|style| {
                 style.interaction.selectable_labels = false;
                 style.interaction.multi_widget_text_select = false;
+                // One hover/toggle animation speed everywhere
+                // (Stage 1 UI polish): animate_bool defaults
+                // felt inconsistent across components.
+                style.animation_time = 0.12;
             });
             cc.egui_ctx.set_theme(egui::Theme::Dark);
             // Anti-aliased edges everywhere (v15 revision: corners
