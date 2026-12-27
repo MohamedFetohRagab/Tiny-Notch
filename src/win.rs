@@ -395,6 +395,66 @@ mod imp {
         }
     }
 
+
+    /// v21: every GSMTC session, best first (see
+    /// state::session_score). No AUMID dedupe: one app can own
+    /// several sessions (browser windows, Electron players like
+    /// Anghami) and the playing one is not always the first.
+    /// Display, art and commands all use this same order, so
+    /// what you see is what the buttons control.
+    fn ordered_sessions(
+        manager: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager,
+    ) -> Vec<windows::Media::Control::GlobalSystemMediaTransportControlsSession> {
+        use windows::Media::Control::*;
+        let current_id = manager
+            .GetCurrentSession()
+            .and_then(|s| s.SourceAppUserModelId())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let mut scored: Vec<(i32, usize, GlobalSystemMediaTransportControlsSession)> = Vec::new();
+        if let Ok(list) = manager.GetSessions() {
+            for (i, sess) in list.into_iter().take(10).enumerate() {
+                let status = sess
+                    .GetPlaybackInfo()
+                    .and_then(|info| info.PlaybackStatus())
+                    .ok();
+                let playing = status
+                    == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
+                let paused = status
+                    == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused);
+                let has_timeline = sess
+                    .GetTimelineProperties()
+                    .map(|t| {
+                        let end = t.EndTime().map(|v| v.Duration).unwrap_or(0);
+                        let start = t.StartTime().map(|v| v.Duration).unwrap_or(0);
+                        end > start
+                    })
+                    .unwrap_or(false);
+                // Metadata check only when it can change the
+                // ranking (playing/paused sessions).
+                let has_metadata = if playing || paused {
+                    sess.TryGetMediaPropertiesAsync()
+                        .and_then(|o| o.get())
+                        .map(|props| {
+                            !props.Title().map(|v| v.to_string()).unwrap_or_default().trim().is_empty()
+                                || !props.Artist().map(|v| v.to_string()).unwrap_or_default().trim().is_empty()
+                        })
+                        .unwrap_or(false)
+                } else {
+                    false
+                };
+                let is_current = !current_id.is_empty()
+                    && sess.SourceAppUserModelId().map(|v| v.to_string()).unwrap_or_default()
+                        == current_id;
+                let score = session_score(playing, paused, has_metadata, has_timeline, is_current);
+                scored.push((score, i, sess));
+            }
+        }
+        // Highest score first; original order breaks ties.
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        scored.into_iter().map(|(_, _, sess)| sess).collect()
+    }
+
     // ---------- Media (any app) ----------
     pub fn spawn_media(tx: Sender<MediaState>, rx: Receiver<MediaCmd>) {
         std::thread::spawn(move || {
@@ -408,7 +468,7 @@ mod imp {
             let snapshot = |manager: &GlobalSystemMediaTransportControlsSessionManager| {
                 let mut title = String::new();
                 let mut pos = 0.0f64;
-                if let Ok(s) = manager.GetCurrentSession() {
+                if let Some(s) = ordered_sessions(manager).into_iter().next() {
                     if let Ok(props) = s.TryGetMediaPropertiesAsync().and_then(|o| o.get()) {
                         title = props.Title().map(|v| v.to_string()).unwrap_or_default();
                     }
@@ -438,28 +498,7 @@ mod imp {
                         // session first among equals) so commands
                         // and display target the same session even
                         // when a paused app lingers in the list.
-                        let mut sessions = Vec::new();
-                        let mut seen: Vec<String> = Vec::new();
-                        if let Ok(cur) = manager.GetCurrentSession() {
-                            seen.push(cur.SourceAppUserModelId().map(|s| s.to_string()).unwrap_or_default());
-                            sessions.push(cur);
-                        }
-                        if let Ok(all) = manager.GetSessions() {
-                            for sess in all {
-                                let id = sess.SourceAppUserModelId().map(|s| s.to_string()).unwrap_or_default();
-                                if !seen.contains(&id) {
-                                    seen.push(id);
-                                    sessions.push(sess);
-                                }
-                            }
-                        }
-                        sessions.sort_by_key(|s| {
-                            let playing = s.GetPlaybackInfo()
-                                .and_then(|i| i.PlaybackStatus())
-                                .map(|v| v == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-                                .unwrap_or(false);
-                            !playing
-                        });
+                        let sessions = ordered_sessions(&manager);
                         match cmd {
                             MediaCmd::Next | MediaCmd::Previous => {
                                 let before = snapshot(&manager);
@@ -537,32 +576,7 @@ mod imp {
                 // art and controls must all come from this one
                 // session — mixing a paused app's session with the
                 // playing app's is how title/art can disagree.
-                let session = {
-                    let current = manager.GetCurrentSession().ok();
-                    let mut all: Vec<GlobalSystemMediaTransportControlsSession> = Vec::new();
-                    if let Ok(list) = manager.GetSessions() {
-                        for s in list { all.push(s); }
-                    }
-                    let is_playing = |s: &GlobalSystemMediaTransportControlsSession| {
-                        s.GetPlaybackInfo()
-                            .and_then(|i| i.PlaybackStatus())
-                            .map(|v| v == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing)
-                            .unwrap_or(false)
-                    };
-                    let current_id = current.as_ref()
-                        .and_then(|s| s.SourceAppUserModelId().ok())
-                        .map(|s| s.to_string());
-                    let playing: Vec<_> = all.iter().filter(|s| is_playing(s)).collect();
-                    if let Some(s) = playing.iter().find(|s| {
-                        s.SourceAppUserModelId().map(|v| v.to_string()).ok() == current_id
-                    }) {
-                        Some((*s).clone())
-                    } else if let Some(s) = playing.first() {
-                        Some((*s).clone())
-                    } else {
-                        current.or_else(|| all.into_iter().next())
-                    }
-                };
+                let session = ordered_sessions(&manager).into_iter().next();
                 if let Some(session) = session {
                     st.has_session = true;
                     let raw_id = session.SourceAppUserModelId()
@@ -588,6 +602,7 @@ mod imp {
                         st.title = props.Title().map(|s| s.to_string()).unwrap_or_default();
                         st.artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
                         let album = props.AlbumTitle().map(|v| v.to_string()).unwrap_or_default();
+                        st.album = album.clone();
                         // Raw AUMID in the key (not the friendly
                         // name): two browser profiles/apps that map
                         // to the same friendly name must not share
@@ -1767,7 +1782,9 @@ mod imp {
             let mut last_mic: Option<bool> = None;
             let mut tick: u64 = 0;
             loop {
-                std::thread::sleep(Duration::from_millis(300));
+                // v21: 120ms poll so the language HUD feels
+                // instant (was 300ms = visible lag on switch).
+                std::thread::sleep(Duration::from_millis(120));
                 tick += 1;
 
                 if let Some(v) = volume.as_mut().and_then(|v| v.read()) {
@@ -1782,8 +1799,8 @@ mod imp {
                     last_vol = Some(v);
                 }
 
-                // Brightness via Dxva2 every ~0.9s; absent on many desktops.
-                if tick % 3 == 0 {
+                // Brightness via Dxva2 every ~1s; absent on many desktops.
+                if tick % 8 == 0 {
                     if let Some(b) = read_brightness() {
                         if let Some(prev) = last_bright {
                             if (prev - b).abs() > 0.001 {
@@ -1819,8 +1836,8 @@ mod imp {
                     last_layout = Some(layout);
                 }
 
-                // Battery + mic every ~2.1s.
-                if tick % 7 == 0 {
+                // Battery + mic every ~2.2s.
+                if tick % 18 == 0 {
                     if let Some((ac, pct)) = read_power() {
                         let mut fire = false;
                         let mut low = false;
@@ -1882,18 +1899,18 @@ mod imp {
             if tid == 0 {
                 return None;
             }
+            // Our own window taking foreground (hover/click on
+            // the notch) is not a language switch.
+            if pid == std::process::id() {
+                return None;
+            }
             let hkl = GetKeyboardLayout(tid);
             let lang = (hkl.0 as usize & 0xffff) as u16;
-            let primary = lang & 0x3ff;
-            Some(
-                match primary {
-                    0x01 => "عربي".to_string(),
-                    0x09 => "EN".to_string(),
-                    0x0c => "FR".to_string(),
-                    0x07 => "DE".to_string(),
-                    _ => format!("{lang:04X}"),
-                },
-            )
+            // v21: zero/unknown LANGID (transient during a
+            // switch) -> None. The old hex fallback flashed
+            // "0000" and recorded a false switch; None keeps
+            // the last known layout and shows no peek.
+            layout_label(lang).map(|s| s.to_string())
         }
     }
 
