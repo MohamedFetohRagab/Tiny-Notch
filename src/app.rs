@@ -10,20 +10,42 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 enum Peek {
-    Notification { app: String, title: String, body: String, app_id: String },
-    Volume { level: f32, muted: bool },
-    Brightness { level: f32 },
-    Text { icon: crate::icons::Icon, text: String },
-    Battery { percent: Option<u8>, charging: bool, low: bool },
+    Notification {
+        app: String,
+        title: String,
+        body: String,
+        app_id: String,
+    },
+    Volume {
+        level: f32,
+        muted: bool,
+    },
+    Brightness {
+        level: f32,
+    },
+    Text {
+        icon: crate::icons::Icon,
+        text: String,
+    },
+    Battery {
+        percent: Option<u8>,
+        charging: bool,
+        low: bool,
+    },
     Water,
     /// Timer/pomodoro finished. Own variant (not Text) so a
     /// disabled Timer page can gate it (27 Dec).
-    Timer { text: String },
+    Timer {
+        text: String,
+    },
 }
 
 impl Peek {
     fn is_hud(&self) -> bool {
-        matches!(self, Peek::Volume { .. } | Peek::Brightness { .. } | Peek::Text { .. } | Peek::Timer { .. })
+        matches!(
+            self,
+            Peek::Volume { .. } | Peek::Brightness { .. } | Peek::Text { .. } | Peek::Timer { .. }
+        )
     }
 }
 
@@ -213,10 +235,7 @@ impl NotchApp {
             mic_in_use: false,
             taskbar_hidden: false,
             pill_rect: egui::Rect::from_min_size(
-                egui::pos2(
-                    (theme::WIN_W - theme::COLLAPSED_W) / 2.0,
-                    0.0,
-                ),
+                egui::pos2((theme::WIN_W - theme::COLLAPSED_W) / 2.0, 0.0),
                 egui::vec2(theme::COLLAPSED_W, theme::COLLAPSED_H),
             ),
             nav_widths: HashMap::new(),
@@ -302,8 +321,7 @@ impl NotchApp {
             // revision changes and the texture is replaced —
             // the old key-only check ignored that correction,
             // so the previous song's art stuck all song long.
-            if m.thumbnail_key != self.thumb_key
-                || m.thumbnail_generation != self.thumb_generation
+            if m.thumbnail_key != self.thumb_key || m.thumbnail_generation != self.thumb_generation
             {
                 self.thumb_key = m.thumbnail_key.clone();
                 self.thumb_generation = m.thumbnail_generation;
@@ -352,7 +370,8 @@ impl NotchApp {
             // an id, that notification was suppressed forever
             // (no peek, no list entry, no bell).
             prune_dismissed(&mut self.dismissed_notif_ids, &n.items);
-            n.items.retain(|i| !self.dismissed_notif_ids.contains(&i.id));
+            n.items
+                .retain(|i| !self.dismissed_notif_ids.contains(&i.id));
             // Decode app logos FIRST, so a fresh notification's peek
             // already has the real icon (e.g. WhatsApp) in its peek.
             for item in &n.items {
@@ -409,18 +428,28 @@ impl NotchApp {
                 SysEvent::Volume { level, muted } => {
                     self.set_peek(Peek::Volume { level, muted }, 1.5)
                 }
-                SysEvent::Brightness { level } => {
-                    self.set_peek(Peek::Brightness { level }, 1.5)
-                }
+                SysEvent::Brightness { level } => self.set_peek(Peek::Brightness { level }, 1.5),
                 SysEvent::CapsLock(on) => self.set_peek(
-                    Peek::Text { icon: icons::KEYBOARD, text: format!("Caps Lock {}", if on { "On" } else { "Off" }) },
+                    Peek::Text {
+                        icon: icons::KEYBOARD,
+                        text: format!("Caps Lock {}", if on { "On" } else { "Off" }),
+                    },
                     1.2,
                 ),
                 SysEvent::NumLock(on) => self.set_peek(
-                    Peek::Text { icon: icons::KEYBOARD, text: format!("Num Lock {}", if on { "On" } else { "Off" }) },
+                    Peek::Text {
+                        icon: icons::KEYBOARD,
+                        text: format!("Num Lock {}", if on { "On" } else { "Off" }),
+                    },
                     1.2,
                 ),
-                SysEvent::Layout(name) => self.set_peek(Peek::Text { icon: icons::GLOBE, text: name }, 1.2),
+                SysEvent::Layout(name) => self.set_peek(
+                    Peek::Text {
+                        icon: icons::GLOBE,
+                        text: name,
+                    },
+                    1.2,
+                ),
                 SysEvent::Battery {
                     percent,
                     charging,
@@ -443,7 +472,11 @@ impl NotchApp {
                         self.set_peek(
                             Peek::Text {
                                 icon: icons::MIC,
-                                text: if on { "Mic in use".into() } else { "Mic off".into() },
+                                text: if on {
+                                    "Mic in use".into()
+                                } else {
+                                    "Mic off".into()
+                                },
                             },
                             1.2,
                         );
@@ -476,8 +509,7 @@ impl NotchApp {
             }
         }
         if self.cfg.show_water && self.cfg.water_enabled {
-            if Instant::now() >= self.water.next_due
-                && !matches!(self.peek, Some((Peek::Water, _)))
+            if Instant::now() >= self.water.next_due && !matches!(self.peek, Some((Peek::Water, _)))
             {
                 self.set_peek(Peek::Water, 60.0);
             }
@@ -497,7 +529,10 @@ impl NotchApp {
         let (cx, cy) = win::cursor_pos()?;
         let outer = ctx.input(|i| i.viewport().outer_rect)?;
         let ppp = ctx.pixels_per_point();
-        Some(egui::pos2(cx as f32 / ppp - outer.min.x, cy as f32 / ppp - outer.min.y))
+        Some(egui::pos2(
+            cx as f32 / ppp - outer.min.x,
+            cy as f32 / ppp - outer.min.y,
+        ))
     }
 
     fn cursor_inside(&self, ctx: &egui::Context) -> bool {
@@ -564,11 +599,7 @@ fn decode_texture_square(
     Some(ctx.load_texture(name, color, egui::TextureOptions::LINEAR))
 }
 
-fn decode_texture(
-    ctx: &egui::Context,
-    bytes: &[u8],
-    name: &str,
-) -> Option<egui::TextureHandle> {
+fn decode_texture(ctx: &egui::Context, bytes: &[u8], name: &str) -> Option<egui::TextureHandle> {
     let img = image::load_from_memory(bytes).ok()?.to_rgba8();
     let size = [img.width() as usize, img.height() as usize];
     let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
@@ -642,7 +673,12 @@ impl eframe::App for NotchApp {
             if self.cfg.timer_sound {
                 win::beep();
             }
-            self.set_peek(Peek::Timer { text: text.to_string() }, 4.0);
+            self.set_peek(
+                Peek::Timer {
+                    text: text.to_string(),
+                },
+                4.0,
+            );
         }
         // Right-click anywhere on the notch (collapsed or
         // expanded) retracts it fully to the sliver, Notchi-style.
@@ -715,7 +751,10 @@ impl eframe::App for NotchApp {
         // Hover intent: 120 ms dwell to open, 350 ms outside to close.
         // Only counts once mostly slid down, so revealing does not
         // instantly expand.
-        let hovering = !self.hidden && !self.retract_suppress && self.slide.x > 0.85 && self.cursor_inside(ctx);
+        let hovering = !self.hidden
+            && !self.retract_suppress
+            && self.slide.x > 0.85
+            && self.cursor_inside(ctx);
         if hovering {
             if self.hover_since.is_none() {
                 self.hover_since = Some(Instant::now());
@@ -828,12 +867,15 @@ impl eframe::App for NotchApp {
         // Content opacity: Notchi's critically damped spring
         // (700/52.9, tau ~38ms) with fade-in delay after the
         // outline starts moving (30ms grow / 50ms shrink).
-        let content_target = if self.expanded || peek_active { 1.0 } else { 0.0 };
+        let content_target = if self.expanded || peek_active {
+            1.0
+        } else {
+            0.0
+        };
         if content_target != self.prev_content_target {
             if content_target > 0.0 {
                 let delay = if growing { 30 } else { 50 };
-                self.content_fade_at =
-                    Some(Instant::now() + Duration::from_millis(delay));
+                self.content_fade_at = Some(Instant::now() + Duration::from_millis(delay));
             } else {
                 self.content_fade_at = None;
             }
@@ -848,13 +890,20 @@ impl eframe::App for NotchApp {
         // damped retract (elegant rise into the edge), a touch
         // livelier reveal.
         let slide_target = if self.revealed { 1.0 } else { 0.0 };
-        let (ks, cs) = if self.revealed { (260.0, 30.0) } else { (200.0, 26.0) };
+        let (ks, cs) = if self.revealed {
+            (260.0, 30.0)
+        } else {
+            (200.0, 26.0)
+        };
         self.slide.step(slide_target, ks, cs, dt);
         let animating = !self.w.settled(target_w)
             || !self.h.settled(target_h)
             || !self.radius.settled(target_r)
             || (self.content_alpha.x - alpha_target).abs() > 0.002
-            || self.content_fade_at.map(|t| Instant::now() < t).unwrap_or(false)
+            || self
+                .content_fade_at
+                .map(|t| Instant::now() < t)
+                .unwrap_or(false)
             || !self.slide.settled(slide_target);
 
         // v9: animate ONLY the pill rect inside the fixed
@@ -865,10 +914,8 @@ impl eframe::App for NotchApp {
         // Retracted: pill sits above the screen leaving a 3px
         // sliver at the top edge to hover back onto.
         let pill_top = -(size.y - 3.0) * (1.0 - self.slide.x.clamp(0.0, 1.0));
-        let pill_rect = egui::Rect::from_min_size(
-            egui::pos2((theme::WIN_W - size.x) / 2.0, pill_top),
-            size,
-        );
+        let pill_rect =
+            egui::Rect::from_min_size(egui::pos2((theme::WIN_W - size.x) / 2.0, pill_top), size);
         self.pill_rect = pill_rect;
         // v10 click-through: WS_EX_TRANSPARENT toggled by the
         // global cursor poll + a pill-shaped window region.
@@ -923,7 +970,13 @@ impl eframe::App for NotchApp {
                 // stroke crosses the shoulder junction, so there
                 // is no seam line (the v10 flaw). Flush top edge.
                 let _ = radius;
-                draw_pill(ui.painter(), rect, r as f32, shoulder_w(self.radius.x), self.art_tint);
+                draw_pill(
+                    ui.painter(),
+                    rect,
+                    r as f32,
+                    shoulder_w(self.radius.x),
+                    self.art_tint,
+                );
                 if show_pages || show_peek {
                     // Content fades in, dropping 6px into place.
                     let drop = (1.0 - alpha) * 6.0;
@@ -949,7 +1002,11 @@ impl eframe::App for NotchApp {
                             .layout(egui::Layout::top_down(egui::Align::Min)),
                     );
                     child.set_opacity(alpha);
-                    child.set_clip_rect(if show_peek { rect } else { inner.intersect(rect) });
+                    child.set_clip_rect(if show_peek {
+                        rect
+                    } else {
+                        inner.intersect(rect)
+                    });
                     if show_pages {
                         self.pages_ui(&mut child, accent, ctx);
                     } else {
@@ -962,7 +1019,6 @@ impl eframe::App for NotchApp {
                     ui.set_opacity(1.0);
                 }
             });
-
 
         if animating || (self.expanded && self.media.playing) {
             // 60fps while anything moves; the pill is painted
@@ -1005,25 +1061,17 @@ fn pill_outline(rect: egui::Rect, radius: f32, shoulder: f32) -> Vec<egui::Pos2>
     pts.push(egui::pos2(rr, b - r));
     for i in 1..=36 {
         let ang = (i as f32 / 36.0) * std::f32::consts::FRAC_PI_2;
-        pts.push(egui::pos2(
-            rr - r + r * ang.cos(),
-            b - r + r * ang.sin(),
-        ));
+        pts.push(egui::pos2(rr - r + r * ang.cos(), b - r + r * ang.sin()));
     }
     pts.push(egui::pos2(l + r, b));
     for i in 1..=36 {
-        let ang = std::f32::consts::FRAC_PI_2
-            + (i as f32 / 36.0) * std::f32::consts::FRAC_PI_2;
-        pts.push(egui::pos2(
-            l + r + r * ang.cos(),
-            b - r + r * ang.sin(),
-        ));
+        let ang = std::f32::consts::FRAC_PI_2 + (i as f32 / 36.0) * std::f32::consts::FRAC_PI_2;
+        pts.push(egui::pos2(l + r + r * ang.cos(), b - r + r * ang.sin()));
     }
     pts.push(egui::pos2(l, t + s));
     // Left concave shoulder: left side -> tip.
     for i in 1..=36 {
-        let ang = std::f32::consts::FRAC_PI_2
-            - (i as f32 / 36.0) * std::f32::consts::FRAC_PI_2;
+        let ang = std::f32::consts::FRAC_PI_2 - (i as f32 / 36.0) * std::f32::consts::FRAC_PI_2;
         pts.push(egui::pos2(
             l - s * (1.0 - ang.sin()),
             t + s * (1.0 - ang.cos()),
@@ -1041,7 +1089,13 @@ fn pill_outline(rect: egui::Rect, radius: f32, shoulder: f32) -> Vec<egui::Pos2>
 /// Geometry check: fill is a single mesh, border points are
 /// exactly the outline points from right tip around the bottom
 /// to left tip, so no line can appear between shoulder and body.
-fn draw_pill(painter: &egui::Painter, rect: egui::Rect, radius: f32, shoulder: f32, art_tint: Option<egui::Color32>) {
+fn draw_pill(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    radius: f32,
+    shoulder: f32,
+    art_tint: Option<egui::Color32>,
+) {
     let outline = pill_outline(rect, radius, shoulder);
     let fill = theme::bg();
     // v21 Glass: vertical gradient tinted by the album colour
@@ -1083,18 +1137,20 @@ fn draw_pill(painter: &egui::Painter, rect: egui::Rect, radius: f32, shoulder: f
     // is not clipped away by the aliased region shape.
     let mut edge = outline.clone();
     edge.push(outline[0]);
-    painter.add(egui::Shape::line(
-        edge,
-        egui::Stroke::new(1.4_f32, fill),
-    ));
+    painter.add(egui::Shape::line(edge, egui::Stroke::new(1.4_f32, fill)));
     // Border: outline from right shoulder tip, around sides and
     // bottom, to left shoulder tip. Skips the top edge (flush
     // with the screen) and never crosses the junction.
     let inset_outline = pill_outline(rect.shrink(0.5), radius, shoulder);
     let border_pts: Vec<egui::Pos2> = inset_outline[1..].to_vec();
+    let rim = if theme::is_glass() || theme::is_acrylic() {
+        theme::highlight()
+    } else {
+        theme::border()
+    };
     painter.add(egui::Shape::line(
         border_pts,
-        egui::Stroke::new(1.0_f32, theme::border()),
+        egui::Stroke::new(theme::BORDER_W, rim),
     ));
 }
 
@@ -1135,8 +1191,7 @@ impl NotchApp {
             theme::text()
         };
         let font = egui::FontId::new(15.0, crate::fonts::clock_family());
-        let digit_galley =
-            painter.layout_no_wrap("0".to_owned(), font.clone(), clock_color);
+        let digit_galley = painter.layout_no_wrap("0".to_owned(), font.clone(), clock_color);
         let digit_w = digit_galley.size().x;
         let ink_center_y = digit_galley
             .rows
@@ -1169,8 +1224,7 @@ impl NotchApp {
         }
         let mut x = center.x - total_w / 2.0;
         for (c, w) in cells {
-            let galley =
-                painter.layout_no_wrap(c.to_string(), font.clone(), clock_color);
+            let galley = painter.layout_no_wrap(c.to_string(), font.clone(), clock_color);
             let gx = x + (w - galley.size().x) / 2.0;
             let gy = center.y - ink_center_y;
             painter.galley(egui::pos2(gx, gy), galley, clock_color);
@@ -1183,9 +1237,10 @@ impl NotchApp {
             if self.idle_since.is_none() {
                 self.idle_since = Some(Instant::now());
             }
-            let gif_tex = self.idle_gif.as_ref().and_then(|g| {
-                g.frame_at(self.idle_since.map(|t| t.elapsed()).unwrap_or_default())
-            });
+            let gif_tex = self
+                .idle_gif
+                .as_ref()
+                .and_then(|g| g.frame_at(self.idle_since.map(|t| t.elapsed()).unwrap_or_default()));
             if let Some(tex) = gif_tex {
                 let size = 24.0;
                 let img_rect = egui::Rect::from_center_size(
@@ -1213,7 +1268,7 @@ impl NotchApp {
                     egui::Image::new(tex)
                         .maintain_aspect_ratio(false)
                         .fit_to_exact_size(egui::vec2(size, size))
-                        .corner_radius(11.0),
+                        .corner_radius(theme::RADIUS_SMALL + 1.0),
                 );
             }
         } else if {
@@ -1223,7 +1278,7 @@ impl NotchApp {
             painter.circle_filled(
                 egui::pos2(rect.min.x + 16.0, center.y),
                 4.0,
-                egui::Color32::from_rgb(255, 69, 58),
+                theme::danger(),
             );
         }
 
@@ -1274,14 +1329,20 @@ impl NotchApp {
     fn peek_ui(&mut self, ui: &mut egui::Ui, accent: egui::Color32) {
         let Some((peek, _)) = &self.peek else { return };
         match peek {
-            Peek::Notification { app, title, body, app_id } => {
+            Peek::Notification {
+                app,
+                title,
+                body,
+                app_id,
+            } => {
                 // v16: click peek opens the app.
                 let area = ui.max_rect();
                 let resp = ui.interact(area, ui.id().with("peek-notif"), egui::Sense::click());
                 let resp = theme::pointer(resp);
                 if resp.clicked() {
                     let cmd = crate::state::NotifCmd::Open {
-                        app_id: app_id.clone(), app: app.clone(),
+                        app_id: app_id.clone(),
+                        app: app.clone(),
                     };
                     let _ = self.notif_cmd.send(cmd);
                 }
@@ -1294,18 +1355,14 @@ impl NotchApp {
                             egui::Image::new(tex)
                                 .fit_to_exact_size(egui::vec2(36.0, 36.0))
                                 .maintain_aspect_ratio(false)
-                                .corner_radius(11.0),
+                                .corner_radius(theme::RADIUS_SMALL + 1.0),
                         );
                     } else {
                         // Only if Windows gave no logo: initial letter
                         // in a tinted rounded square (same as cards).
-                        ui.painter().rect_filled(rect, 11.0, accent.gamma_multiply(0.20));
-                        let initial = app
-                            .chars()
-                            .next()
-                            .unwrap_or('?')
-                            .to_uppercase()
-                            .to_string();
+                        ui.painter()
+                            .rect_filled(rect, 11.0, accent.gamma_multiply(0.20));
+                        let initial = app.chars().next().unwrap_or('?').to_uppercase().to_string();
                         ui.painter().text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
@@ -1322,20 +1379,18 @@ impl NotchApp {
                         // v17: no app name — icon, title, preview.
                         theme::one_line(
                             ui,
-                            egui::RichText::new(crate::arabic::shape(
-                                &theme::preview_line(title),
-                            ))
-                            .size(13.0)
-                            .strong()
-                            .color(theme::text()),
+                            egui::RichText::new(crate::arabic::shape(&theme::preview_line(title)))
+                                .size(13.0)
+                                .strong()
+                                .color(theme::text()),
                             text_w,
                         );
                         if !body.is_empty() {
                             theme::one_line(
                                 ui,
-                                egui::RichText::new(crate::arabic::shape(
-                                    &theme::preview_line(body),
-                                ))
+                                egui::RichText::new(crate::arabic::shape(&theme::preview_line(
+                                    body,
+                                )))
                                 .size(12.0)
                                 .color(theme::text_dim()),
                                 text_w,
@@ -1382,7 +1437,8 @@ impl NotchApp {
                     ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
                     icons::ui_icon(ui, *icon, 18.0, accent);
                     ui.add_space(2.0);
-                    theme::label(ui, 
+                    theme::label(
+                        ui,
                         egui::RichText::new(shaped)
                             .size(14.0)
                             .strong()
@@ -1402,11 +1458,7 @@ impl NotchApp {
                     (false, Some(p)) => format!("On battery · {p}%"),
                     (false, None) => "On battery".into(),
                 };
-                let color = if *low {
-                    egui::Color32::from_rgb(255, 69, 58)
-                } else {
-                    theme::text()
-                };
+                let color = if *low { theme::danger() } else { theme::text() };
                 ui.horizontal_centered(|ui| {
                     let text_w = ui
                         .painter()
@@ -1423,7 +1475,8 @@ impl NotchApp {
                     if *charging {
                         icons::ui_icon(ui, icons::LIGHTNING, 15.0, accent);
                     }
-                    theme::label(ui, 
+                    theme::label(
+                        ui,
                         egui::RichText::new(label).size(14.0).strong().color(color),
                     );
                 });
@@ -1444,7 +1497,8 @@ impl NotchApp {
                     ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
                     icons::ui_icon(ui, icons::TIMER, 18.0, accent);
                     ui.add_space(2.0);
-                    theme::label(ui,
+                    theme::label(
+                        ui,
                         egui::RichText::new(shaped)
                             .size(14.0)
                             .strong()
@@ -1456,29 +1510,32 @@ impl NotchApp {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(((ui.available_width() - 252.0) / 2.0).max(0.0));
                     icons::ui_icon(ui, icons::DROP, 22.0, accent);
-                    theme::label(ui, 
+                    theme::label(
+                        ui,
                         egui::RichText::new("Drink water".to_string())
                             .size(17.0)
                             .strong()
                             .color(theme::text()),
                     );
                     ui.add_space(8.0);
-                    if theme::pointer(ui.add(
+                    if theme::pointer(
+                        ui.add(
                             egui::Button::new(
                                 egui::RichText::new("Drink".to_string())
                                     .color(egui::Color32::BLACK)
                                     .strong(),
                             )
                             .fill(accent)
-                            .corner_radius(14.0),
-                        ))
-                        .clicked()
+                            .corner_radius(theme::RADIUS_MEDIUM),
+                        ),
+                    )
+                    .clicked()
                     {
                         self.water.reset(&self.cfg);
                         self.peek = None;
                     }
                     if theme::pointer(
-                        ui.add(egui::Button::new("Snooze 5m").corner_radius(14.0)),
+                        ui.add(egui::Button::new("Snooze 5m").corner_radius(theme::RADIUS_MEDIUM)),
                     )
                     .clicked()
                     {
@@ -1537,9 +1594,14 @@ impl NotchApp {
                     self.cfg.save();
                 }
             }
-            Page::Notifications => {
-                pages::notifications::ui(&mut content, &mut self.notifs, &self.notif_cmd, accent, &self.notif_icon_tex, &mut self.dismissed_notif_ids)
-            }
+            Page::Notifications => pages::notifications::ui(
+                &mut content,
+                &mut self.notifs,
+                &self.notif_cmd,
+                accent,
+                &self.notif_icon_tex,
+                &mut self.dismissed_notif_ids,
+            ),
             Page::Devices => pages::devices::ui(&mut content, &self.devices, accent),
             Page::Pen => pages::pen::page_ui(&mut content, accent),
             Page::Timer => {
@@ -1617,8 +1679,7 @@ impl NotchApp {
             .collect();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
-            let est_w: f32 =
-                widths.iter().sum::<f32>() + (pages.len() as f32 - 1.0) * 3.0;
+            let est_w: f32 = widths.iter().sum::<f32>() + (pages.len() as f32 - 1.0) * 3.0;
             ui.add_space(((ui.available_width() - est_w) / 2.0).max(0.0));
             for (i, page) in pages.iter().enumerate() {
                 let selected = self.page == *page;
@@ -1645,8 +1706,8 @@ impl NotchApp {
                         17.0,
                         fg,
                     );
-                    let grow = ((widths[i] - 32.0) / (targets[i].1 - 32.0).max(1.0))
-                        .clamp(0.0, 1.0);
+                    let grow =
+                        ((widths[i] - 32.0) / (targets[i].1 - 32.0).max(1.0)).clamp(0.0, 1.0);
                     ui.painter().text(
                         egui::pos2(start_x + 23.0, rect.center().y),
                         egui::Align2::LEFT_CENTER,
@@ -1671,7 +1732,13 @@ impl NotchApp {
     }
 }
 
-fn bar_ui(ui: &mut egui::Ui, icon: crate::icons::Icon, level: f32, label: String, accent: egui::Color32) {
+fn bar_ui(
+    ui: &mut egui::Ui,
+    icon: crate::icons::Icon,
+    level: f32,
+    label: String,
+    accent: egui::Color32,
+) {
     // Icon + flexible bar + fixed-width percent, vertically
     // centered, nothing clipped at either end (v10).
     ui.horizontal_centered(|ui| {
