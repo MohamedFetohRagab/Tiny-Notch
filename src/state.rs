@@ -63,12 +63,21 @@ pub struct DeviceItem {
 
 #[derive(Clone)]
 pub enum SysEvent {
-    Volume { level: f32, muted: bool },
-    Brightness { level: f32 },
+    Volume {
+        level: f32,
+        muted: bool,
+    },
+    Brightness {
+        level: f32,
+    },
     CapsLock(bool),
     NumLock(bool),
     Layout(String),
-    Battery { percent: Option<u8>, charging: bool, low: bool },
+    Battery {
+        percent: Option<u8>,
+        charging: bool,
+        low: bool,
+    },
     MicInUse(bool),
 }
 
@@ -89,13 +98,29 @@ pub enum MediaCmd {
 /// nothing while a local app was clearly playing. Rank by what
 /// the page needs: playing first, then real metadata, then a
 /// known timeline, with the current session only as tie-break.
-pub fn session_score(playing: bool, paused: bool, has_metadata: bool, has_timeline: bool, is_current: bool) -> i32 {
+pub fn session_score(
+    playing: bool,
+    paused: bool,
+    has_metadata: bool,
+    has_timeline: bool,
+    is_current: bool,
+) -> i32 {
     let mut score = 0;
-    if playing { score += 100; }
-    if paused { score += 40; }
-    if has_metadata { score += 30; }
-    if has_timeline { score += 10; }
-    if is_current { score += 5; }
+    if playing {
+        score += 100;
+    }
+    if paused {
+        score += 40;
+    }
+    if has_metadata {
+        score += 30;
+    }
+    if has_timeline {
+        score += 10;
+    }
+    if is_current {
+        score += 5;
+    }
     score
 }
 
@@ -145,17 +170,15 @@ pub enum TrayCmd {
 /// Pure notification-list logic (v15), unit-tested on Linux:
 /// which ids are new (peek), and dismissed-id pruning so a
 /// reused Windows id is never suppressed forever.
-pub fn fresh_notif_ids(
-    known: &std::collections::HashSet<u32>,
-    items: &[NotifItem],
-) -> Vec<u32> {
-    items.iter().map(|i| i.id).filter(|id| !known.contains(id)).collect()
+pub fn fresh_notif_ids(known: &std::collections::HashSet<u32>, items: &[NotifItem]) -> Vec<u32> {
+    items
+        .iter()
+        .map(|i| i.id)
+        .filter(|id| !known.contains(id))
+        .collect()
 }
 
-pub fn prune_dismissed(
-    dismissed: &mut std::collections::HashSet<u32>,
-    items: &[NotifItem],
-) {
+pub fn prune_dismissed(dismissed: &mut std::collections::HashSet<u32>, items: &[NotifItem]) {
     let present: std::collections::HashSet<u32> = items.iter().map(|i| i.id).collect();
     dismissed.retain(|id| present.contains(id));
 }
@@ -232,12 +255,7 @@ impl ArtTracker {
     /// generation AND the track key re-read after the fetch
     /// still matches. Returns Some(revision) when the picture
     /// actually changed, None for stale/duplicate results.
-    pub fn accept(
-        &mut self,
-        generation: u64,
-        key_after_fetch: &str,
-        bytes: &[u8],
-    ) -> Option<u64> {
+    pub fn accept(&mut self, generation: u64, key_after_fetch: &str, bytes: &[u8]) -> Option<u64> {
         if generation != self.generation || key_after_fetch != self.key {
             return None;
         }
@@ -262,7 +280,11 @@ pub fn art_hash(bytes: &[u8]) -> u64 {
         h ^= b as u64;
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
-    if h == 0 { 1 } else { h }
+    if h == 0 {
+        1
+    } else {
+        h
+    }
 }
 
 #[cfg(test)]
@@ -332,7 +354,15 @@ mod art_logic_tests {
 mod notif_logic_tests {
     use super::*;
     fn item(id: u32) -> NotifItem {
-        NotifItem { id, app: "WhatsApp".into(), title: "Hi".into(), body: String::new(), time_hhmm: String::new(), icon_png: None, app_id: String::new() }
+        NotifItem {
+            id,
+            app: "WhatsApp".into(),
+            title: "Hi".into(),
+            body: String::new(),
+            time_hhmm: String::new(),
+            icon_png: None,
+            app_id: String::new(),
+        }
     }
     #[test]
     fn fresh_detection() {
@@ -360,11 +390,15 @@ mod session_and_layout_tests {
         assert!(anghami > browser);
         // Playing but metadata-less session loses to a paused
         // session that actually has a song to show/control.
-        assert!(session_score(false, true, true, true, false)
-            > session_score(true, false, false, false, true) - 100 + 40);
+        assert!(
+            session_score(false, true, true, true, false)
+                > session_score(true, false, false, false, true) - 100 + 40
+        );
         // Current only breaks ties.
-        assert!(session_score(true, false, true, true, true)
-            > session_score(true, false, true, true, false));
+        assert!(
+            session_score(true, false, true, true, true)
+                > session_score(true, false, true, true, false)
+        );
     }
     #[test]
     fn zero_and_unknown_layouts_have_no_label() {
