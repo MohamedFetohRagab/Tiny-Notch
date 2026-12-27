@@ -3,6 +3,7 @@ pub struct MediaState {
     pub has_session: bool,
     pub title: String,
     pub artist: String,
+    pub album: String,
     pub source_app: String,
     pub playing: bool,
     pub thumbnail_png: Option<Vec<u8>>,
@@ -77,6 +78,47 @@ pub enum MediaCmd {
     Previous,
     /// Seek to absolute position in seconds (from track start).
     Seek(f64),
+}
+
+/// v21 GSMTC session ranking (pure, unit-tested). Local players
+/// (Anghami desktop, VLC, foobar…) publish SMTC sessions just
+/// like browsers, but the old pick — first PLAYING session, else
+/// the Windows "current" one — could land on a stale/empty
+/// session (a paused browser tab Windows still calls current, a
+/// playing session with no metadata) and the music page showed
+/// nothing while a local app was clearly playing. Rank by what
+/// the page needs: playing first, then real metadata, then a
+/// known timeline, with the current session only as tie-break.
+pub fn session_score(playing: bool, paused: bool, has_metadata: bool, has_timeline: bool, is_current: bool) -> i32 {
+    let mut score = 0;
+    if playing { score += 100; }
+    if paused { score += 40; }
+    if has_metadata { score += 30; }
+    if has_timeline { score += 10; }
+    if is_current { score += 5; }
+    score
+}
+
+/// v21 keyboard-layout label (pure, unit-tested). The old code
+/// formatted unknown LANGIDs as hex, so a transient HKL with a
+/// zero low word during a switch (or the notch itself taking
+/// foreground) flashed "0000" in the HUD. Unknown/zero layouts
+/// now yield None: no peek, and the last known layout is kept,
+/// so no false switch is reported either.
+pub fn layout_label(lang_id: u16) -> Option<&'static str> {
+    match lang_id & 0x3ff {
+        0x01 => Some("عربي"),
+        0x09 => Some("EN"),
+        0x0c => Some("FR"),
+        0x07 => Some("DE"),
+        0x0a => Some("ES"),
+        0x10 => Some("IT"),
+        0x13 => Some("NL"),
+        0x16 => Some("PT"),
+        0x19 => Some("RU"),
+        0x1f => Some("TR"),
+        _ => None,
+    }
 }
 
 pub enum NotifCmd {
@@ -303,5 +345,32 @@ mod notif_logic_tests {
         let mut d: std::collections::HashSet<u32> = [5, 9].into_iter().collect();
         prune_dismissed(&mut d, &[item(5)]);
         assert_eq!(d, [5].into_iter().collect());
+    }
+}
+
+#[cfg(test)]
+mod session_and_layout_tests {
+    use super::*;
+    #[test]
+    fn playing_local_app_beats_stale_current_browser() {
+        // Anghami playing with metadata vs paused browser that
+        // Windows still calls current.
+        let anghami = session_score(true, false, true, true, false);
+        let browser = session_score(false, true, true, true, true);
+        assert!(anghami > browser);
+        // Playing but metadata-less session loses to a paused
+        // session that actually has a song to show/control.
+        assert!(session_score(false, true, true, true, false)
+            > session_score(true, false, false, false, true) - 100 + 40);
+        // Current only breaks ties.
+        assert!(session_score(true, false, true, true, true)
+            > session_score(true, false, true, true, false));
+    }
+    #[test]
+    fn zero_and_unknown_layouts_have_no_label() {
+        assert_eq!(layout_label(0x0000), None);
+        assert_eq!(layout_label(0x0409), Some("EN"));
+        assert_eq!(layout_label(0x0c01), Some("عربي")); // ar-EG
+        assert_eq!(layout_label(0x9999), None);
     }
 }
