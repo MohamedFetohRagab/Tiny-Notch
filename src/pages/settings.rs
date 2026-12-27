@@ -143,7 +143,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 });
                 if let Some(err) = ui.memory(|m| m.data.get_temp::<String>(egui::Id::new("tiny-gif-error"))) {
                     ui.add_space(5.0);
-                    theme::label(ui, egui::RichText::new(err).size(11.5).color(egui::Color32::from_rgb(248, 113, 113)));
+                    theme::label(ui, egui::RichText::new(err).size(11.5).color(theme::danger_soft()));
                 }
                 ui.add_space(7.0);
                 if slider_row(ui, "Width", &mut cfg.expanded_width, 360.0..=560.0, " px") {
@@ -310,7 +310,13 @@ fn slider_row(
     changed
 }
 
-fn icon_row(ui: &mut egui::Ui, glyph: crate::icons::Icon, accent: egui::Color32, label: &str, add: impl FnOnce(&mut egui::Ui)) {
+fn icon_row(
+    ui: &mut egui::Ui,
+    glyph: crate::icons::Icon,
+    accent: egui::Color32,
+    label: &str,
+    add: impl FnOnce(&mut egui::Ui),
+) {
     ui.horizontal(|ui| {
         icons::ui_icon(ui, glyph, 17.0, accent);
         ui.add_space(4.0);
@@ -326,7 +332,14 @@ fn pill_button(ui: &mut egui::Ui, label: &str, accent: egui::Color32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::click());
     let resp = theme::pointer(resp);
     let hover = ui.ctx().animate_bool(resp.id.with("h"), resp.hovered());
-    ui.painter().rect_filled(rect, 15.0, accent.gamma_multiply(0.22 + hover * 0.18));
-    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(12.5), theme::text());
+    ui.painter()
+        .rect_filled(rect, 15.0, accent.gamma_multiply(0.22 + hover * 0.18));
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(12.5),
+        theme::text(),
+    );
     resp.clicked()
 }
