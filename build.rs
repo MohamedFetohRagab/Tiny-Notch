@@ -58,7 +58,7 @@ fn stub_libgcc() {
         let _ = std::fs::write(out_dir.join(name), b"!<arch>\n");
     }
     println!("cargo:rustc-link-search=native={}", out_dir.display());
-    println!("cargo:rustc-link-lib=unwind");
+    println!("cargo:rustc-link-lib=static=unwind");
 }
 
 /// Embed assets/icon.ico (+ version info) into both binaries
