@@ -49,7 +49,7 @@ pub fn spawn_tray(tx: Sender<TrayCmd>) {
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_TOOLWINDOW,
             class_name,
-            w!("Tiny Notch"),
+            w!("Brim"),
             WINDOW_STYLE(0),
             0,
             0,
@@ -71,10 +71,17 @@ pub fn spawn_tray(tx: Sender<TrayCmd>) {
             hIcon: make_tray_icon(),
             ..Default::default()
         };
-        let tip: Vec<u16> = "Tiny Notch".encode_utf16().collect();
+        let tip: Vec<u16> = "Brim".encode_utf16().collect();
         nid.szTip[..tip.len()].copy_from_slice(&tip);
         if !Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
             crate::log::warn("tray icon add failed");
+        }
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            RegisterHotKey, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT,
+        };
+        // Ctrl+Alt+B opens the notch.
+        if RegisterHotKey(Some(hwnd), 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x42).is_err() {
+            crate::log::warn("Ctrl+Alt+B is already taken");
         }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -150,6 +157,13 @@ unsafe extern "system" fn tray_wndproc(
             }
             LRESULT(0)
         }
+        WM_HOTKEY => {
+            let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const TrayState;
+            if !state.is_null() {
+                let _ = (*state).tx.send(TrayCmd::Open);
+            }
+            LRESULT(0)
+        }
         WM_COMMAND => {
             let id = wparam.0 & 0xffff;
             let state = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const TrayState;
@@ -179,7 +193,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     let _ = AppendMenuW(menu, MF_STRING, ID_OPEN_SETTINGS, w!("Open Settings"));
     let _ = AppendMenuW(menu, MF_STRING, ID_TOGGLE, w!("Show / Hide Notch"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-    let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit Tiny Notch"));
+    let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Quit Brim"));
     let mut pt = POINT::default();
     let _ = GetCursorPos(&mut pt);
     // Required so the menu dismisses when clicking elsewhere.
