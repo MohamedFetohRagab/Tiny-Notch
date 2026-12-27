@@ -6,29 +6,63 @@ use std::sync::mpsc::{Receiver, Sender};
 #[cfg(not(windows))]
 mod imp {
     use super::*;
-    pub fn screen_width() -> i32 { 1920 }
-    pub fn screen_height() -> i32 { 1080 }
-    pub fn cursor_pos() -> Option<(i32, i32)> { None }
-    pub fn idle_secs() -> u64 { 0 }
-    pub fn clock_parts(_format: &str) -> String { "--:--".into() }
-    pub fn dpi_scale() -> f32 { 1.0 }
+    pub fn screen_width() -> i32 {
+        1920
+    }
+    pub fn screen_height() -> i32 {
+        1080
+    }
+    pub fn cursor_pos() -> Option<(i32, i32)> {
+        None
+    }
+    pub fn idle_secs() -> u64 {
+        0
+    }
+    pub fn clock_parts(_format: &str) -> String {
+        "--:--".into()
+    }
+    pub fn dpi_scale() -> f32 {
+        1.0
+    }
     pub fn install_hit_test(_hwnd: isize) {}
     pub fn set_pill_hit_rect(_l: i32, _t: i32, _r: i32, _b: i32) {}
-    pub fn update_click_through(_hwnd: isize, _inside: bool, _l: i32, _t: i32, _r: i32, _b: i32, _radius: i32, _shoulder: i32) {}
+    pub fn update_click_through(
+        _hwnd: isize,
+        _inside: bool,
+        _l: i32,
+        _t: i32,
+        _r: i32,
+        _b: i32,
+        _radius: i32,
+        _shoulder: i32,
+    ) {
+    }
     pub fn set_start_with_windows(_: bool) {}
     pub fn spawn_media(_: Sender<MediaState>, _: Receiver<MediaCmd>) {}
     pub fn spawn_notifications(_: Sender<NotifState>, _: Receiver<NotifCmd>) {}
     pub fn spawn_devices(_: Sender<Vec<DeviceItem>>, _: Receiver<DeviceCmd>) {}
     pub fn spawn_system(_: Sender<SysEvent>) {}
-    pub fn already_running() -> bool { false }
+    pub fn already_running() -> bool {
+        false
+    }
     pub fn spawn_tray(_: Sender<TrayCmd>) {}
-    pub fn hide_from_taskbar(_hwnd: isize) -> bool { true }
+    pub fn hide_from_taskbar(_hwnd: isize) -> bool {
+        true
+    }
     pub fn beep() {}
 
-    pub fn pick_program() -> Option<String> { None }
-    pub fn pick_gif() -> Option<String> { None }
-    pub fn app_icon_rgba(_path: &str) -> Option<(u32, u32, Vec<u8>)> { None }
-    pub fn installed_apps() -> Vec<(String,String)> { Vec::new() }
+    pub fn pick_program() -> Option<String> {
+        None
+    }
+    pub fn pick_gif() -> Option<String> {
+        None
+    }
+    pub fn app_icon_rgba(_path: &str) -> Option<(u32, u32, Vec<u8>)> {
+        None
+    }
+    pub fn installed_apps() -> Vec<(String, String)> {
+        Vec::new()
+    }
     pub fn launch_program(_path: &str) {}
     pub fn start_file_drag(_path: &std::path::Path) {}
     pub fn set_acrylic(_hwnd: isize, _enabled: bool) {}
@@ -42,11 +76,17 @@ mod imp {
     use windows::Win32::Foundation::*;
     use windows::Win32::UI::WindowsAndMessaging::*;
 
-    pub fn screen_width() -> i32 { unsafe { GetSystemMetrics(SM_CXSCREEN) } }
-    pub fn screen_height() -> i32 { unsafe { GetSystemMetrics(SM_CYSCREEN) } }
+    pub fn screen_width() -> i32 {
+        unsafe { GetSystemMetrics(SM_CXSCREEN) }
+    }
+    pub fn screen_height() -> i32 {
+        unsafe { GetSystemMetrics(SM_CYSCREEN) }
+    }
 
     pub fn beep() {
-        unsafe { let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_OK); }
+        unsafe {
+            let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_OK);
+        }
     }
 
     pub fn already_running() -> bool {
@@ -64,7 +104,9 @@ mod imp {
     pub fn hide_from_taskbar(hwnd_raw: isize) -> bool {
         unsafe {
             let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
-            if hwnd.0.is_null() { return false; }
+            if hwnd.0.is_null() {
+                return false;
+            }
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
             let want = (ex | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
             if want != ex {
@@ -86,19 +128,25 @@ mod imp {
         use windows::Win32::System::Com::*;
         use windows::Win32::UI::Shell::{ITaskbarList, TaskbarList};
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        if let Ok(list) = CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_INPROC_SERVER) {
+        if let Ok(list) =
+            CoCreateInstance::<_, ITaskbarList>(&TaskbarList, None, CLSCTX_INPROC_SERVER)
+        {
             let _ = list.HrInit();
             let _ = list.DeleteTab(hwnd);
         }
     }
 
     pub fn dpi_scale() -> f32 {
-        use windows::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, LOGPIXELSX, ReleaseDC};
+        use windows::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, LOGPIXELSX};
         unsafe {
             let dc = GetDC(None);
             let dpi = GetDeviceCaps(Some(dc), LOGPIXELSX) as f32;
             let _ = ReleaseDC(None, dc);
-            if dpi > 0.0 { (dpi / 96.0).clamp(1.0, 3.0) } else { 1.0 }
+            if dpi > 0.0 {
+                (dpi / 96.0).clamp(1.0, 3.0)
+            } else {
+                1.0
+            }
         }
     }
 
@@ -121,8 +169,19 @@ mod imp {
         PILL_B.store(b, Ordering::Relaxed);
     }
 
-    pub fn update_click_through(hwnd_raw: isize, inside: bool, l: i32, t: i32, r: i32, b: i32, radius: i32, shoulder: i32) {
-        if hwnd_raw == 0 { return; }
+    pub fn update_click_through(
+        hwnd_raw: isize,
+        inside: bool,
+        l: i32,
+        t: i32,
+        r: i32,
+        b: i32,
+        radius: i32,
+        shoulder: i32,
+    ) {
+        if hwnd_raw == 0 {
+            return;
+        }
         unsafe {
             let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
             let want_through = if inside { 0 } else { 1 };
@@ -134,12 +193,17 @@ mod imp {
                 } else {
                     new_ex |= WS_EX_TRANSPARENT.0 as isize;
                 }
-                if new_ex != ex { SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex); }
+                if new_ex != ex {
+                    SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex);
+                }
                 CLICK_THROUGH.store(want_through, Ordering::Relaxed);
             }
-            let key = ((l as isize) << 48) ^ ((t.max(0) as isize) << 36)
-                ^ ((r as isize) << 24) ^ ((b as isize) << 12)
-                ^ ((radius as isize) << 6) ^ (shoulder as isize);
+            let key = ((l as isize) << 48)
+                ^ ((t.max(0) as isize) << 36)
+                ^ ((r as isize) << 24)
+                ^ ((b as isize) << 12)
+                ^ ((radius as isize) << 6)
+                ^ (shoulder as isize);
             if REGION_KEY.load(Ordering::Relaxed) != key && r > l && b > t.max(0) {
                 use windows::Win32::Graphics::Gdi::*;
                 // Region is aliased by nature: outset it 2px beyond
@@ -149,8 +213,7 @@ mod imp {
                 // that 2px fringe still pass through whenever the
                 // cursor is outside the pill, via the
                 // WS_EX_TRANSPARENT toggle above.
-                let (l, r, b, radius, shoulder) =
-                    (l - 2, r + 2, b + 2, radius + 2, shoulder + 2);
+                let (l, r, b, radius, shoulder) = (l - 2, r + 2, b + 2, radius + 2, shoulder + 2);
                 let top = t.max(0);
                 let rad = radius.clamp(0, ((b - top) / 2).max(0));
                 let body = CreateRoundRectRgn(l, top, r + 1, b + 1, rad * 2, rad * 2);
@@ -168,12 +231,17 @@ mod imp {
                             let cx = if side < 0 { l } else { r };
                             let mut pts: Vec<POINT> = Vec::new();
                             pts.push(POINT { x: cx, y: top });
-                            pts.push(POINT { x: cx + side * s, y: top });
+                            pts.push(POINT {
+                                x: cx + side * s,
+                                y: top,
+                            });
                             for i in 0..=24 {
                                 let tt = i as f32 / 24.0;
                                 let ang = tt * std::f32::consts::FRAC_PI_2;
                                 pts.push(POINT {
-                                    x: cx + (side as f32 * s as f32 * (1.0 - ang.sin())).round() as i32,
+                                    x: cx
+                                        + (side as f32 * s as f32 * (1.0 - ang.sin())).round()
+                                            as i32,
                                     y: top + (s as f32 * (1.0 - ang.cos())).round() as i32,
                                 });
                             }
@@ -196,7 +264,9 @@ mod imp {
     }
 
     pub fn install_hit_test(hwnd_raw: isize) {
-        if HIT_TEST_INSTALLED.swap(true, Ordering::SeqCst) { return; }
+        if HIT_TEST_INSTALLED.swap(true, Ordering::SeqCst) {
+            return;
+        }
         unsafe {
             let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
             if hwnd.0.is_null() {
@@ -212,7 +282,12 @@ mod imp {
         }
     }
 
-    unsafe extern "system" fn notch_wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    unsafe extern "system" fn notch_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
         if msg == WM_MOUSEACTIVATE {
             return LRESULT(3); // MA_NOACTIVATE: never steal focus
         }
@@ -224,7 +299,6 @@ mod imp {
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
     }
-
 
     /// Real Windows acrylic backdrop for the Acrylic style
     /// (v15 revision). Two routes, both dynamically loaded so
@@ -241,19 +315,30 @@ mod imp {
         use std::sync::atomic::{AtomicI32, Ordering};
         static STATE: AtomicI32 = AtomicI32::new(-1);
         let want = if enabled { 1 } else { 0 };
-        if hwnd_raw == 0 || STATE.load(Ordering::Relaxed) == want { return; }
+        if hwnd_raw == 0 || STATE.load(Ordering::Relaxed) == want {
+            return;
+        }
         STATE.store(want, Ordering::Relaxed);
         unsafe {
             let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
             use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
             // Route 1: DWM system backdrop (Windows 11 22H2+).
             if let Ok(dwm) = LoadLibraryW(w!("dwmapi.dll")) {
-                if let Some(proc) = GetProcAddress(dwm, windows::core::s!("DwmSetWindowAttribute")) {
-                    type DwmSet = unsafe extern "system" fn(HWND, u32, *const core::ffi::c_void, u32) -> i32;
+                if let Some(proc) = GetProcAddress(dwm, windows::core::s!("DwmSetWindowAttribute"))
+                {
+                    type DwmSet =
+                        unsafe extern "system" fn(HWND, u32, *const core::ffi::c_void, u32) -> i32;
                     let f: DwmSet = std::mem::transmute(proc);
                     let backdrop: i32 = if enabled { 3 } else { 1 }; // TRANSIENTWINDOW : NONE
-                    let hr = f(hwnd, 38, &backdrop as *const i32 as *const core::ffi::c_void, 4);
-                    if hr >= 0 && enabled { return; }
+                    let hr = f(
+                        hwnd,
+                        38,
+                        &backdrop as *const i32 as *const core::ffi::c_void,
+                        4,
+                    );
+                    if hr >= 0 && enabled {
+                        return;
+                    }
                     if hr >= 0 && !enabled {
                         // Also clear any composition accent below.
                     }
@@ -261,11 +346,22 @@ mod imp {
             }
             // Route 2: undocumented composition attribute (Win10+).
             #[repr(C)]
-            struct AccentPolicy { state: u32, flags: u32, gradient: u32, anim: u32 }
+            struct AccentPolicy {
+                state: u32,
+                flags: u32,
+                gradient: u32,
+                anim: u32,
+            }
             #[repr(C)]
-            struct CompAttrData { attr: u32, data: *mut core::ffi::c_void, size: usize }
+            struct CompAttrData {
+                attr: u32,
+                data: *mut core::ffi::c_void,
+                size: usize,
+            }
             if let Ok(user32) = LoadLibraryW(w!("user32.dll")) {
-                if let Some(proc) = GetProcAddress(user32, windows::core::s!("SetWindowCompositionAttribute")) {
+                if let Some(proc) =
+                    GetProcAddress(user32, windows::core::s!("SetWindowCompositionAttribute"))
+                {
                     type SetComp = unsafe extern "system" fn(HWND, *mut CompAttrData) -> i32;
                     let f: SetComp = std::mem::transmute(proc);
                     let mut policy = AccentPolicy {
@@ -296,7 +392,10 @@ mod imp {
     pub fn idle_secs() -> u64 {
         use windows::Win32::System::SystemInformation::GetTickCount;
         use windows::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
-        let mut info = LASTINPUTINFO { cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
+        let mut info = LASTINPUTINFO {
+            cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+            dwTime: 0,
+        };
         unsafe {
             if GetLastInputInfo(&mut info).as_bool() {
                 return (GetTickCount().wrapping_sub(info.dwTime) / 1000) as u64;
@@ -319,7 +418,10 @@ mod imp {
 
     fn format_hm(hour: u16, minute: u16, twelve: bool) -> String {
         if twelve {
-            let h12 = match hour % 12 { 0 => 12, h => h };
+            let h12 = match hour % 12 {
+                0 => 12,
+                h => h,
+            };
             format!("{h12}:{minute:02}")
         } else {
             format!("{hour:02}:{minute:02}")
@@ -328,8 +430,12 @@ mod imp {
 
     fn windows_uses_12h() -> bool {
         if let Some(fmt) = read_international_string("sTimeFormat") {
-            if fmt.contains('h') || fmt.contains("tt") { return true; }
-            if fmt.contains('H') { return false; }
+            if fmt.contains('h') || fmt.contains("tt") {
+                return true;
+            }
+            if fmt.contains('H') {
+                return false;
+            }
         }
         use windows::Win32::Globalization::GetLocaleInfoEx;
         let mut buf = [0u16; 64];
@@ -345,16 +451,33 @@ mod imp {
         use windows::Win32::System::Registry::*;
         unsafe {
             let mut key = HKEY::default();
-            if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Control Panel\\International"), None, KEY_READ, &mut key).is_err() {
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                w!("Control Panel\\International"),
+                None,
+                KEY_READ,
+                &mut key,
+            )
+            .is_err()
+            {
                 return None;
             }
             let wname: Vec<u16> = name.encode_utf16().chain([0]).collect();
             let mut buf = [0u16; 128];
             let mut len = (buf.len() * 2) as u32;
-            let ok = RegQueryValueExW(key, PCWSTR(wname.as_ptr()), None, None,
-                Some(buf.as_mut_ptr() as *mut u8), Some(&mut len)).is_ok();
+            let ok = RegQueryValueExW(
+                key,
+                PCWSTR(wname.as_ptr()),
+                None,
+                None,
+                Some(buf.as_mut_ptr() as *mut u8),
+                Some(&mut len),
+            )
+            .is_ok();
             let _ = RegCloseKey(key);
-            if !ok { return None; }
+            if !ok {
+                return None;
+            }
             let chars = (len as usize / 2).min(buf.len());
             let s = String::from_utf16_lossy(&buf[..chars]);
             Some(s.trim_end_matches('\0').to_string())
@@ -366,13 +489,24 @@ mod imp {
         unsafe {
             let mut key = HKEY::default();
             let path = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-            if RegOpenKeyExW(HKEY_CURRENT_USER, path, None, KEY_SET_VALUE, &mut key).is_err() { return; }
+            if RegOpenKeyExW(HKEY_CURRENT_USER, path, None, KEY_SET_VALUE, &mut key).is_err() {
+                return;
+            }
             let name = w!("TinyNotch");
             if enable {
                 if let Ok(exe) = std::env::current_exe() {
-                    let v: Vec<u16> = exe.to_string_lossy().encode_utf16().chain(std::iter::once(0)).collect();
+                    let v: Vec<u16> = exe
+                        .to_string_lossy()
+                        .encode_utf16()
+                        .chain(std::iter::once(0))
+                        .collect();
                     let bytes = std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2);
-                    let _ = RegSetValueExW(key, name, None, REG_SZ, Some(bytes));
+                    let rc = RegSetValueExW(key, name, None, REG_SZ, Some(bytes));
+                    if rc.is_err() {
+                        crate::log::warn(&format!(
+                            "start-with-windows registry write failed: {rc:?}"
+                        ));
+                    }
                 }
             } else {
                 let _ = RegDeleteValueW(key, name);
@@ -394,7 +528,6 @@ mod imp {
             );
         }
     }
-
 
     /// v21: every GSMTC session, best first (see
     /// state::session_score). No AUMID dedupe: one app can own
@@ -420,8 +553,8 @@ mod imp {
                     .ok();
                 let playing = status
                     == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing);
-                let paused = status
-                    == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused);
+                let paused =
+                    status == Some(GlobalSystemMediaTransportControlsSessionPlaybackStatus::Paused);
                 let has_timeline = sess
                     .GetTimelineProperties()
                     .map(|t| {
@@ -436,15 +569,28 @@ mod imp {
                     sess.TryGetMediaPropertiesAsync()
                         .and_then(|o| o.get())
                         .map(|props| {
-                            !props.Title().map(|v| v.to_string()).unwrap_or_default().trim().is_empty()
-                                || !props.Artist().map(|v| v.to_string()).unwrap_or_default().trim().is_empty()
+                            !props
+                                .Title()
+                                .map(|v| v.to_string())
+                                .unwrap_or_default()
+                                .trim()
+                                .is_empty()
+                                || !props
+                                    .Artist()
+                                    .map(|v| v.to_string())
+                                    .unwrap_or_default()
+                                    .trim()
+                                    .is_empty()
                         })
                         .unwrap_or(false)
                 } else {
                     false
                 };
                 let is_current = !current_id.is_empty()
-                    && sess.SourceAppUserModelId().map(|v| v.to_string()).unwrap_or_default()
+                    && sess
+                        .SourceAppUserModelId()
+                        .map(|v| v.to_string())
+                        .unwrap_or_default()
                         == current_id;
                 let score = session_score(playing, paused, has_metadata, has_timeline, is_current);
                 scored.push((score, i, sess));
@@ -461,7 +607,8 @@ mod imp {
             ro_init_mta();
             use windows::Media::Control::*;
             let manager = match GlobalSystemMediaTransportControlsSessionManager::RequestAsync()
-                .and_then(|op| op.get()) {
+                .and_then(|op| op.get())
+            {
                 Ok(m) => m,
                 Err(_) => return,
             };
@@ -473,8 +620,14 @@ mod imp {
                         title = props.Title().map(|v| v.to_string()).unwrap_or_default();
                     }
                     if let Ok(tl) = s.GetTimelineProperties() {
-                        let p = tl.Position().map(|v| v.Duration as f64 / 1e7).unwrap_or(0.0);
-                        let st = tl.StartTime().map(|v| v.Duration as f64 / 1e7).unwrap_or(0.0);
+                        let p = tl
+                            .Position()
+                            .map(|v| v.Duration as f64 / 1e7)
+                            .unwrap_or(0.0);
+                        let st = tl
+                            .StartTime()
+                            .map(|v| v.Duration as f64 / 1e7)
+                            .unwrap_or(0.0);
                         pos = p - st;
                     }
                 }
@@ -505,12 +658,21 @@ mod imp {
                                 let mut done = false;
                                 for session in &sessions {
                                     let ok = match cmd {
-                                        MediaCmd::Next => session.TrySkipNextAsync().and_then(|o| o.get()).unwrap_or(false),
-                                        _ => session.TrySkipPreviousAsync().and_then(|o| o.get()).unwrap_or(false),
+                                        MediaCmd::Next => session
+                                            .TrySkipNextAsync()
+                                            .and_then(|o| o.get())
+                                            .unwrap_or(false),
+                                        _ => session
+                                            .TrySkipPreviousAsync()
+                                            .and_then(|o| o.get())
+                                            .unwrap_or(false),
                                     };
                                     if ok {
                                         std::thread::sleep(Duration::from_millis(350));
-                                        if changed(&before, &snapshot(&manager)) { done = true; break; }
+                                        if changed(&before, &snapshot(&manager)) {
+                                            done = true;
+                                            break;
+                                        }
                                     }
                                 }
                                 if !done {
@@ -531,7 +693,9 @@ mod imp {
                             MediaCmd::PlayPause | MediaCmd::Seek(_) => {
                                 let mut done = false;
                                 for session in &sessions {
-                                    if done { break; }
+                                    if done {
+                                        break;
+                                    }
                                     done = match cmd {
                                         MediaCmd::PlayPause => session
                                             .GetPlaybackInfo()
@@ -579,29 +743,46 @@ mod imp {
                 let session = ordered_sessions(&manager).into_iter().next();
                 if let Some(session) = session {
                     st.has_session = true;
-                    let raw_id = session.SourceAppUserModelId()
-                        .map(|s| s.to_string()).unwrap_or_default();
+                    let raw_id = session
+                        .SourceAppUserModelId()
+                        .map(|s| s.to_string())
+                        .unwrap_or_default();
                     st.source_app = friendly_app(&raw_id);
                     if let Ok(timeline) = session.GetTimelineProperties() {
-                        let pos = timeline.Position().map(|t| t.Duration as f64 / 1e7).unwrap_or(0.0);
-                        let end = timeline.EndTime().map(|t| t.Duration as f64 / 1e7).unwrap_or(0.0);
-                        let start = timeline.StartTime().map(|t| t.Duration as f64 / 1e7).unwrap_or(0.0);
+                        let pos = timeline
+                            .Position()
+                            .map(|t| t.Duration as f64 / 1e7)
+                            .unwrap_or(0.0);
+                        let end = timeline
+                            .EndTime()
+                            .map(|t| t.Duration as f64 / 1e7)
+                            .unwrap_or(0.0);
+                        let start = timeline
+                            .StartTime()
+                            .map(|t| t.Duration as f64 / 1e7)
+                            .unwrap_or(0.0);
                         if end > start {
                             st.duration_secs = end - start;
                             st.position_secs = (pos - start).clamp(0.0, st.duration_secs);
                         }
                     }
                     if let Ok(info) = session.GetPlaybackInfo() {
-                        st.seek_enabled = info.Controls()
-                            .and_then(|c| c.IsPlaybackPositionEnabled()).unwrap_or(false);
+                        st.seek_enabled = info
+                            .Controls()
+                            .and_then(|c| c.IsPlaybackPositionEnabled())
+                            .unwrap_or(false);
                         if let Ok(s) = info.PlaybackStatus() {
-                            st.playing = s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+                            st.playing = s
+                                == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
                         }
                     }
                     if let Ok(props) = session.TryGetMediaPropertiesAsync().and_then(|o| o.get()) {
                         st.title = props.Title().map(|s| s.to_string()).unwrap_or_default();
                         st.artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
-                        let album = props.AlbumTitle().map(|v| v.to_string()).unwrap_or_default();
+                        let album = props
+                            .AlbumTitle()
+                            .map(|v| v.to_string())
+                            .unwrap_or_default();
                         st.album = album.clone();
                         // Raw AUMID in the key (not the friendly
                         // name): two browser profiles/apps that map
@@ -615,20 +796,29 @@ mod imp {
                         if art.fetch_due(now) {
                             let generation = art.generation;
                             art.mark_fetch(now);
-                            let fetched = props.Thumbnail().ok()
+                            let fetched = props
+                                .Thumbnail()
+                                .ok()
                                 .and_then(|t| read_thumbnail(&t))
                                 .filter(|bytes| image::load_from_memory(bytes).is_ok());
                             if let Some(bytes) = fetched {
                                 // Re-read properties AFTER the fetch:
                                 // if the track moved on while the
                                 // stream was reading, discard.
-                                let key_after = session.TryGetMediaPropertiesAsync()
+                                let key_after = session
+                                    .TryGetMediaPropertiesAsync()
                                     .and_then(|o| o.get())
-                                    .map(|p| format!("{}|{}|{}|{}",
-                                        raw_id,
-                                        p.Title().map(|s| s.to_string()).unwrap_or_default(),
-                                        p.Artist().map(|s| s.to_string()).unwrap_or_default(),
-                                        p.AlbumTitle().map(|v| v.to_string()).unwrap_or_default()))
+                                    .map(|p| {
+                                        format!(
+                                            "{}|{}|{}|{}",
+                                            raw_id,
+                                            p.Title().map(|s| s.to_string()).unwrap_or_default(),
+                                            p.Artist().map(|s| s.to_string()).unwrap_or_default(),
+                                            p.AlbumTitle()
+                                                .map(|v| v.to_string())
+                                                .unwrap_or_default()
+                                        )
+                                    })
                                     .unwrap_or_default();
                                 if art.accept(generation, &key_after, &bytes).is_some() {
                                     last_thumb = Some(bytes);
@@ -638,13 +828,19 @@ mod imp {
                         st.thumbnail_key = art.key.clone();
                         st.thumbnail_generation = art.generation;
                         st.thumbnail_revision = art.revision;
-                        st.thumbnail_png = if art.revision != 0 { last_thumb.clone() } else { None };
+                        st.thumbnail_png = if art.revision != 0 {
+                            last_thumb.clone()
+                        } else {
+                            None
+                        };
                     }
                 } else {
                     art.clear();
                     last_thumb = None;
                 }
-                if tx.send(st).is_err() { return; }
+                if tx.send(st).is_err() {
+                    return;
+                }
             }
         });
     }
@@ -652,17 +848,27 @@ mod imp {
     fn send_media_key(vk: u16) {
         use windows::Win32::UI::Input::KeyboardAndMouse::{
             MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
-            KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY,
+            KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
+            VIRTUAL_KEY,
         };
         unsafe {
             let scan = MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) as u16;
             let make = |flags: KEYBD_EVENT_FLAGS| INPUT {
                 r#type: INPUT_KEYBOARD,
                 Anonymous: INPUT_0 {
-                    ki: KEYBDINPUT { wVk: VIRTUAL_KEY(vk), wScan: scan, dwFlags: flags, time: 0, dwExtraInfo: 0 },
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(vk),
+                        wScan: scan,
+                        dwFlags: flags,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
                 },
             };
-            let inputs = [make(KEYEVENTF_EXTENDEDKEY), make(KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP)];
+            let inputs = [
+                make(KEYEVENTF_EXTENDEDKEY),
+                make(KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
+            ];
             SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
         }
     }
@@ -670,7 +876,9 @@ mod imp {
     fn send_appcommand(command: isize) {
         use windows::core::w;
         use windows::Win32::Foundation::{LPARAM, WPARAM};
-        use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, GetForegroundWindow, PostMessageW, WM_APPCOMMAND};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, GetForegroundWindow, PostMessageW, WM_APPCOMMAND,
+        };
         unsafe {
             let lparam = LPARAM(command << 16);
             let fg = GetForegroundWindow();
@@ -686,17 +894,26 @@ mod imp {
     fn friendly_app(id: &str) -> String {
         let lower = id.to_lowercase();
         for (needle, name) in [
-            ("chrome", "Chrome"), ("msedge", "Edge"), ("firefox", "Firefox"),
-            ("spotify", "Spotify"), ("zen", "Zen"), ("brave", "Brave"), ("vlc", "VLC"),
+            ("chrome", "Chrome"),
+            ("msedge", "Edge"),
+            ("firefox", "Firefox"),
+            ("spotify", "Spotify"),
+            ("zen", "Zen"),
+            ("brave", "Brave"),
+            ("vlc", "VLC"),
         ] {
-            if lower.contains(needle) { return name.to_string(); }
+            if lower.contains(needle) {
+                return name.to_string();
+            }
         }
         let base = id.split('!').next().unwrap_or(id);
         let base = base.split('_').next().unwrap_or(base);
         base.rsplit('.').next().unwrap_or(base).to_string()
     }
 
-    fn read_thumbnail(reference: &windows::Storage::Streams::IRandomAccessStreamReference) -> Option<Vec<u8>> {
+    fn read_thumbnail(
+        reference: &windows::Storage::Streams::IRandomAccessStreamReference,
+    ) -> Option<Vec<u8>> {
         use windows::Storage::Streams::DataReader;
         // v15 review: these waits were unbounded .get() — a logo
         // stream that never completes would hang the whole
@@ -704,7 +921,9 @@ mod imp {
         // Hard timeouts, same as every other async wait.
         let stream = wait_async(&reference.OpenReadAsync().ok()?, Duration::from_secs(2)).ok()?;
         let size = stream.Size().ok()? as u32;
-        if size == 0 || size > 4_000_000 { return None; }
+        if size == 0 || size > 4_000_000 {
+            return None;
+        }
         let input = stream.GetInputStreamAt(0).ok()?;
         let reader = DataReader::CreateDataReader(&input).ok()?;
         // v20: LoadAsync may return fewer bytes than requested;
@@ -721,13 +940,16 @@ mod imp {
             let loaded = wait_async(
                 &reader.LoadAsync(size - buffered).ok()?,
                 Duration::from_millis(700),
-            ).ok()?;
+            )
+            .ok()?;
             if loaded == 0 {
                 break;
             }
         }
         let buffered = reader.UnconsumedBufferLength().ok()?;
-        if buffered == 0 { return None; }
+        if buffered == 0 {
+            return None;
+        }
         let mut buf = vec![0u8; buffered.min(size) as usize];
         reader.ReadBytes(&mut buf).ok()?;
         Some(buf)
@@ -811,10 +1033,18 @@ mod imp {
                         }
                     }
                 }
-                let l = listener.as_ref().unwrap();
+                // Audit R-3: no unwrap under panic=abort — a
+                // missing listener retries next loop instead of
+                // killing the whole app.
+                let Some(l) = listener.as_ref() else {
+                    crate::log::warn("notification listener missing; retrying");
+                    match rx.recv_timeout(Duration::from_millis(2000)) {
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
+                        _ => continue,
+                    }
+                };
                 let access = l.GetAccessStatus().ok();
-                let allowed =
-                    access == Some(UserNotificationListenerAccessStatus::Allowed);
+                let allowed = access == Some(UserNotificationListenerAccessStatus::Allowed);
                 if !allowed
                     && last_access_request
                         .map(|t| t.elapsed() >= Duration::from_secs(30))
@@ -837,20 +1067,22 @@ mod imp {
                             access_label(access)
                         );
                         last_items.clear();
-                    } else { match fetch_notifications(l, &mut logo_cache) {
-                        Ok(items) => {
-                            diagnostic = format!(
-                                "Access: {} · {} in Action Center",
-                                access_label(l.GetAccessStatus().ok()),
-                                items.len()
-                            );
-                            last_items = items;
+                    } else {
+                        match fetch_notifications(l, &mut logo_cache) {
+                            Ok(items) => {
+                                diagnostic = format!(
+                                    "Access: {} · {} in Action Center",
+                                    access_label(l.GetAccessStatus().ok()),
+                                    items.len()
+                                );
+                                last_items = items;
+                            }
+                            Err(msg) => {
+                                diagnostic = msg;
+                                // Keep last known list on transient error.
+                            }
                         }
-                        Err(msg) => {
-                            diagnostic = msg;
-                            // Keep last known list on transient error.
-                        }
-                    } }
+                    }
                     let st = NotifState {
                         access_allowed: l.GetAccessStatus().ok()
                             == Some(UserNotificationListenerAccessStatus::Allowed),
@@ -967,25 +1199,46 @@ mod imp {
             unsafe {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 if let Ok(mgr) = CoCreateInstance::<_, IApplicationActivationManager>(
-                    &ApplicationActivationManager, None, CLSCTX_LOCAL_SERVER) {
+                    &ApplicationActivationManager,
+                    None,
+                    CLSCTX_LOCAL_SERVER,
+                ) {
                     let wide: Vec<u16> = app_id.encode_utf16().chain([0]).collect();
-                    if mgr.ActivateApplication(PCWSTR(wide.as_ptr()), PCWSTR::null(),
-                        AO_NONE).is_ok() { return; }
+                    if mgr
+                        .ActivateApplication(PCWSTR(wide.as_ptr()), PCWSTR::null(), AO_NONE)
+                        .is_ok()
+                    {
+                        return;
+                    }
                 }
                 let target = format!("shell:AppsFolder\\{app_id}");
                 let wide: Vec<u16> = target.encode_utf16().chain([0]).collect();
                 let op: Vec<u16> = "open".encode_utf16().chain([0]).collect();
-                let h = ShellExecuteW(None, PCWSTR(op.as_ptr()), PCWSTR(wide.as_ptr()),
-                    None, None, SW_SHOWNORMAL);
-                if h.0 as isize > 32 { return; }
+                let h = ShellExecuteW(
+                    None,
+                    PCWSTR(op.as_ptr()),
+                    PCWSTR(wide.as_ptr()),
+                    None,
+                    None,
+                    SW_SHOWNORMAL,
+                );
+                if h.0 as isize > 32 {
+                    return;
+                }
             }
         }
         // Fallback: open Action Center.
         unsafe {
             let wide: Vec<u16> = "ms-actioncenter:".encode_utf16().chain([0]).collect();
             let op: Vec<u16> = "open".encode_utf16().chain([0]).collect();
-            let _ = ShellExecuteW(None, PCWSTR(op.as_ptr()), PCWSTR(wide.as_ptr()),
-                None, None, SW_SHOWNORMAL);
+            let _ = ShellExecuteW(
+                None,
+                PCWSTR(op.as_ptr()),
+                PCWSTR(wide.as_ptr()),
+                None,
+                None,
+                SW_SHOWNORMAL,
+            );
         }
     }
 
@@ -1045,9 +1298,12 @@ mod imp {
                 None => {
                     let fetched = display.as_ref().and_then(|d| {
                         [96.0f32, 64.0, 48.0, 32.0, 256.0].iter().find_map(|&sz| {
-                            d.GetLogo(windows::Foundation::Size { Width: sz, Height: sz })
-                                .ok()
-                                .and_then(|r| read_thumbnail((&r).into()))
+                            d.GetLogo(windows::Foundation::Size {
+                                Width: sz,
+                                Height: sz,
+                            })
+                            .ok()
+                            .and_then(|r| read_thumbnail((&r).into()))
                         })
                     });
                     if let Some(bytes) = &fetched {
@@ -1060,12 +1316,14 @@ mod imp {
             // Per-item fallback (v15 review): the old `?` here
             // aborted the ENTIRE fetch if the binding template
             // lookup failed — one bad toast killed the list.
-            let binding = KnownNotificationBindings::ToastGeneric().ok().and_then(|tpl| {
-                n.Notification()
-                    .and_then(|t| t.Visual())
-                    .and_then(|v| v.GetBinding(&tpl))
-                    .ok()
-            });
+            let binding = KnownNotificationBindings::ToastGeneric()
+                .ok()
+                .and_then(|tpl| {
+                    n.Notification()
+                        .and_then(|t| t.Visual())
+                        .and_then(|v| v.GetBinding(&tpl))
+                        .ok()
+                });
             if let Some(binding) = binding {
                 if let Ok(elements) = binding.GetTextElements() {
                     for el in elements {
@@ -1081,8 +1339,20 @@ mod imp {
                 .CreationTime()
                 .map(|dt| filetime_hhmm(dt.UniversalTime))
                 .unwrap_or_default();
-            let app_id = n.AppInfo().and_then(|a| a.AppUserModelId()).map(|v| v.to_string()).unwrap_or_default();
-            items.push(NotifItem { id, app, title, body, time_hhmm, icon_png, app_id });
+            let app_id = n
+                .AppInfo()
+                .and_then(|a| a.AppUserModelId())
+                .map(|v| v.to_string())
+                .unwrap_or_default();
+            items.push(NotifItem {
+                id,
+                app,
+                title,
+                body,
+                time_hhmm,
+                icon_png,
+                app_id,
+            });
         }
         items.reverse(); // newest first
         Ok(items)
@@ -1362,8 +1632,8 @@ mod imp {
             MediaDevice::GetAudioCaptureSelector(),
         ] {
             let Ok(selector) = selector else { continue };
-            let Ok(list) = DeviceInformation::FindAllAsyncAqsFilter(&selector)
-                .and_then(|o| o.get())
+            let Ok(list) =
+                DeviceInformation::FindAllAsyncAqsFilter(&selector).and_then(|o| o.get())
             else {
                 continue;
             };
@@ -1410,12 +1680,9 @@ mod imp {
         use windows::Win32::Devices::Properties::*;
         let mut out = Vec::new();
         unsafe {
-            let Ok(set) = SetupDiGetClassDevsW(
-                None,
-                PCWSTR::null(),
-                None,
-                DIGCF_PRESENT | DIGCF_ALLCLASSES,
-            ) else {
+            let Ok(set) =
+                SetupDiGetClassDevsW(None, PCWSTR::null(), None, DIGCF_PRESENT | DIGCF_ALLCLASSES)
+            else {
                 return out;
             };
             // DEVPKEY_Bluetooth_Battery: {104EA319-6EE2-4701-BD47-8DDBF425BBE5} pid 2
@@ -1435,19 +1702,13 @@ mod imp {
                 index += 1;
                 // Instance id decides if this node is Bluetooth-ish.
                 let mut id_buf = [0u16; 512];
-                let instance = if SetupDiGetDeviceInstanceIdW(
-                    set,
-                    &data,
-                    Some(&mut id_buf),
-                    None,
-                )
-                .is_ok()
-                {
-                    let end = id_buf.iter().position(|&c| c == 0).unwrap_or(id_buf.len());
-                    String::from_utf16_lossy(&id_buf[..end])
-                } else {
-                    String::new()
-                };
+                let instance =
+                    if SetupDiGetDeviceInstanceIdW(set, &data, Some(&mut id_buf), None).is_ok() {
+                        let end = id_buf.iter().position(|&c| c == 0).unwrap_or(id_buf.len());
+                        String::from_utf16_lossy(&id_buf[..end])
+                    } else {
+                        String::new()
+                    };
                 let upper = instance.to_uppercase();
                 let is_bt = upper.starts_with("BTHENUM\\")
                     || upper.starts_with("BTHLE\\")
@@ -1462,8 +1723,8 @@ mod imp {
                 if name.is_empty() || is_generic_bt_node(&name) {
                     continue;
                 }
-                let container = devprop_guid(set, &data, &DEVPKEY_Device_ContainerId)
-                    .map(|g| format!("{g:?}"));
+                let container =
+                    devprop_guid(set, &data, &DEVPKEY_Device_ContainerId).map(|g| format!("{g:?}"));
                 out.push(RawDevice {
                     name,
                     kind: if upper.starts_with("BTHLE") {
@@ -1540,7 +1801,11 @@ mod imp {
             .collect();
         let s = String::from_utf16_lossy(&wide);
         let s = s.trim_end_matches('\0').trim().to_string();
-        if s.is_empty() { None } else { Some(s) }
+        if s.is_empty() {
+            None
+        } else {
+            Some(s)
+        }
     }
 
     unsafe fn devprop_guid(
@@ -1612,10 +1877,10 @@ mod imp {
                 HSTRING::from("{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2"),
             ]
             .into();
-            let Ok(list) = DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(
-                &selector, &props,
-            )
-            .and_then(|o| o.get()) else {
+            let Ok(list) =
+                DeviceInformation::FindAllAsyncAqsFilterAndAdditionalProperties(&selector, &props)
+                    .and_then(|o| o.get())
+            else {
                 continue;
             };
             for dev in list {
@@ -1628,8 +1893,7 @@ mod imp {
                 let mut container = None;
                 let mut is_connected_prop: Option<bool> = None;
                 if let Ok(map) = dev.Properties() {
-                    if let Ok(value) =
-                        map.Lookup(&HSTRING::from("System.Devices.Aep.IsConnected"))
+                    if let Ok(value) = map.Lookup(&HSTRING::from("System.Devices.Aep.IsConnected"))
                     {
                         if let Ok(pv) = value.cast::<IPropertyValue>() {
                             is_connected_prop = pv.GetBoolean().ok();
@@ -1645,21 +1909,16 @@ mod imp {
                         }
                         if let Ok(value) = map.Lookup(&HSTRING::from(key)) {
                             if let Ok(pv) = value.cast::<IPropertyValue>() {
-                                battery = pv
-                                    .GetUInt8()
-                                    .ok()
-                                    .filter(|b| *b <= 100)
-                                    .or_else(|| {
-                                        pv.GetInt32()
-                                            .ok()
-                                            .filter(|v| (0..=100).contains(v))
-                                            .map(|v| v as u8)
-                                    });
+                                battery = pv.GetUInt8().ok().filter(|b| *b <= 100).or_else(|| {
+                                    pv.GetInt32()
+                                        .ok()
+                                        .filter(|v| (0..=100).contains(v))
+                                        .map(|v| v as u8)
+                                });
                             }
                         }
                     }
-                    if let Ok(value) =
-                        map.Lookup(&HSTRING::from("System.Devices.Aep.ContainerId"))
+                    if let Ok(value) = map.Lookup(&HSTRING::from("System.Devices.Aep.ContainerId"))
                     {
                         if let Ok(pv) = value.cast::<IPropertyValue>() {
                             if let Ok(g) = pv.GetGuid() {
@@ -1692,8 +1951,7 @@ mod imp {
                 // Skip duplicates from the paired selector when
                 // the connected selector already found this one.
                 let dup = out.iter().any(|e: &RawDevice| {
-                    clean_device_name(&e.name)
-                        .eq_ignore_ascii_case(&clean_device_name(&name))
+                    clean_device_name(&e.name).eq_ignore_ascii_case(&clean_device_name(&name))
                         && e.kind == kind
                 });
                 if dup {
@@ -1734,8 +1992,7 @@ mod imp {
             .ok()?
             .get()
             .ok()?;
-        let service_uuid =
-            GUID::from_u128(0x0000180f_0000_1000_8000_00805f9b34fb);
+        let service_uuid = GUID::from_u128(0x0000180f_0000_1000_8000_00805f9b34fb);
         let services = device
             .GetGattServicesForUuidAsync(service_uuid)
             .ok()?
@@ -2059,9 +2316,7 @@ mod imp {
                 return BOOL(0);
             }
             let mut count = 0u32;
-            if GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count).is_err()
-                || count == 0
-            {
+            if GetNumberOfPhysicalMonitorsFromHMONITOR(hmon, &mut count).is_err() || count == 0 {
                 return BOOL(1);
             }
             let mut monitors = vec![PHYSICAL_MONITOR::default(); count as usize];
@@ -2107,7 +2362,9 @@ mod imp {
         std::thread::spawn(move || unsafe {
             use windows::Win32::System::LibraryLoader::GetModuleHandleW;
             use windows::Win32::UI::Shell::*;
-            let Ok(hmodule) = GetModuleHandleW(None) else { return };
+            let Ok(hmodule) = GetModuleHandleW(None) else {
+                return;
+            };
             let hinstance: HINSTANCE = hmodule.into();
             let class_name = w!("TinyNotchTray");
             let wc = WNDCLASSW {
@@ -2148,7 +2405,9 @@ mod imp {
             };
             let tip: Vec<u16> = "Tiny Notch".encode_utf16().collect();
             nid.szTip[..tip.len()].copy_from_slice(&tip);
-            let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+            if !Shell_NotifyIconW(NIM_ADD, &nid).as_bool() {
+                crate::log::warn("tray icon add failed");
+            }
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
                 let _ = TranslateMessage(&msg);
@@ -2161,13 +2420,13 @@ mod imp {
     /// Build a 32x32 HICON from the embedded app icon PNG.
     unsafe fn make_tray_icon() -> HICON {
         use windows::Win32::Graphics::Gdi::*;
-        let fallback = || {
-            LoadIconW(None, IDI_APPLICATION).unwrap_or_default()
-        };
+        let fallback = || LoadIconW(None, IDI_APPLICATION).unwrap_or_default();
         let Ok(img) = image::load_from_memory(include_bytes!("../assets/icon/icon-64.png")) else {
             return fallback();
         };
-        let img = img.resize_exact(32, 32, image::imageops::FilterType::Triangle).to_rgba8();
+        let img = img
+            .resize_exact(32, 32, image::imageops::FilterType::Triangle)
+            .to_rgba8();
         // BGRA pixel buffer for a 32bpp DIB section.
         let mut bgra = Vec::with_capacity(32 * 32 * 4);
         for px in img.pixels() {
@@ -2257,15 +2516,7 @@ mod imp {
         let _ = GetCursorPos(&mut pt);
         // Required so the menu dismisses when clicking elsewhere.
         let _ = SetForegroundWindow(hwnd);
-        let _ = TrackPopupMenu(
-            menu,
-            TPM_RIGHTBUTTON,
-            pt.x,
-            pt.y,
-            Some(0),
-            hwnd,
-            None,
-        );
+        let _ = TrackPopupMenu(menu, TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), hwnd, None);
         let _ = DestroyMenu(menu);
     }
 
@@ -2293,32 +2544,48 @@ mod imp {
         let mut roots = Vec::new();
         for var in ["ProgramData", "APPDATA"] {
             if let Ok(base) = std::env::var(var) {
-                roots.push(std::path::PathBuf::from(base)
-                    .join(r"Microsoft\Windows\Start Menu\Programs"));
+                roots.push(
+                    std::path::PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs"),
+                );
             }
         }
         let mut out: Vec<(String, String)> = Vec::new();
         fn walk(dir: &std::path::Path, out: &mut Vec<(String, String)>, depth: u32) {
-            if depth > 4 { return; }
-            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            if depth > 4 {
+                return;
+            }
+            let Ok(rd) = std::fs::read_dir(dir) else {
+                return;
+            };
             for e in rd.flatten() {
                 let p = e.path();
-                if p.is_dir() { walk(&p, out, depth + 1); }
-                else if p.extension().map(|x| x.eq_ignore_ascii_case("lnk")).unwrap_or(false) {
-                    let name = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                if p.is_dir() {
+                    walk(&p, out, depth + 1);
+                } else if p
+                    .extension()
+                    .map(|x| x.eq_ignore_ascii_case("lnk"))
+                    .unwrap_or(false)
+                {
+                    let name = p
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default();
                     let low = name.to_lowercase();
-                    if name.is_empty() || low.contains("uninstall") || low.contains("help") { continue; }
+                    if name.is_empty() || low.contains("uninstall") || low.contains("help") {
+                        continue;
+                    }
                     if !out.iter().any(|(n, _)| n.eq_ignore_ascii_case(&name)) {
                         out.push((name, p.to_string_lossy().into_owned()));
                     }
                 }
             }
         }
-        for r in &roots { walk(r, &mut out, 0); }
+        for r in &roots {
+            walk(r, &mut out, 0);
+        }
         out.sort_by(|a, b| a.0.to_lowercase().cmp(&b.0.to_lowercase()));
         out
     }
-
 
     pub fn pick_program() -> Option<String> {
         pick_file(
@@ -2349,7 +2616,11 @@ mod imp {
             if GetOpenFileNameW(&mut ofn).as_bool() {
                 let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
                 let path = String::from_utf16_lossy(&buf[..end]);
-                if path.is_empty() { None } else { Some(path) }
+                if path.is_empty() {
+                    None
+                } else {
+                    Some(path)
+                }
             } else {
                 None
             }
@@ -2468,7 +2739,11 @@ mod imp {
         for (i, px) in bgra.chunks_exact(4).enumerate() {
             let mut a = px[3];
             if !has_alpha {
-                a = if mask_lines != 0 && mask[i * 4] != 0 { 0 } else { 255 };
+                a = if mask_lines != 0 && mask[i * 4] != 0 {
+                    0
+                } else {
+                    255
+                };
             }
             rgba.extend_from_slice(&[px[2], px[1], px[0], a]);
         }
@@ -2504,14 +2779,12 @@ mod imp {
             pformatetcin: *const windows::Win32::System::Com::FORMATETC,
         ) -> windows::core::Result<windows::Win32::System::Com::STGMEDIUM> {
             use windows::Win32::System::Com::*;
-            use windows::Win32::System::Ole::CF_HDROP;
             use windows::Win32::System::Memory::*;
+            use windows::Win32::System::Ole::CF_HDROP;
             use windows::Win32::UI::Shell::DROPFILES;
             unsafe {
                 let fmt = &*pformatetcin;
-                if fmt.cfFormat != CF_HDROP.0 as u16
-                    || (fmt.tymed & TYMED_HGLOBAL.0 as u32) == 0
-                {
+                if fmt.cfFormat != CF_HDROP.0 as u16 || (fmt.tymed & TYMED_HGLOBAL.0 as u32) == 0 {
                     return Err(windows::core::Error::from_hresult(
                         windows::core::HRESULT(-2147221404), // DV_E_FORMATETC
                     ));
@@ -2532,11 +2805,7 @@ mod imp {
                 df.pFiles = header as u32;
                 df.fWide = BOOL(1);
                 let dst = ptr.add(header) as *mut u16;
-                std::ptr::copy_nonoverlapping(
-                    self.path_wide.as_ptr(),
-                    dst,
-                    self.path_wide.len(),
-                );
+                std::ptr::copy_nonoverlapping(self.path_wide.as_ptr(), dst, self.path_wide.len());
                 // trailing double null already zeroed
                 let _ = GlobalUnlock(hglobal);
                 Ok(STGMEDIUM {
@@ -2551,7 +2820,9 @@ mod imp {
             _pformatetc: *const windows::Win32::System::Com::FORMATETC,
             _pmedium: *mut windows::Win32::System::Com::STGMEDIUM,
         ) -> windows::core::Result<()> {
-            Err(windows::core::Error::from_hresult(windows::core::HRESULT(-2147467263)))
+            Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                -2147467263,
+            )))
         }
         fn QueryGetData(
             &self,
@@ -2579,13 +2850,17 @@ mod imp {
             _pmedium: *const windows::Win32::System::Com::STGMEDIUM,
             _frelease: BOOL,
         ) -> windows::core::Result<()> {
-            Err(windows::core::Error::from_hresult(windows::core::HRESULT(-2147467263)))
+            Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                -2147467263,
+            )))
         }
         fn EnumFormatEtc(
             &self,
             _dwdirection: u32,
         ) -> windows::core::Result<windows::Win32::System::Com::IEnumFORMATETC> {
-            Err(windows::core::Error::from_hresult(windows::core::HRESULT(-2147467263)))
+            Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                -2147467263,
+            )))
         }
         fn DAdvise(
             &self,
@@ -2593,15 +2868,19 @@ mod imp {
             _advf: u32,
             _padvsink: windows::core::Ref<'_, windows::Win32::System::Com::IAdviseSink>,
         ) -> windows::core::Result<u32> {
-            Err(windows::core::Error::from_hresult(windows::core::HRESULT(-2147221501)))
+            Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                -2147221501,
+            )))
         }
         fn DUnadvise(&self, _dwconnection: u32) -> windows::core::Result<()> {
-            Err(windows::core::Error::from_hresult(windows::core::HRESULT(-2147221501)))
+            Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                -2147221501,
+            )))
         }
-        fn EnumDAdvise(
-            &self,
-        ) -> windows::core::Result<windows::Win32::System::Com::IEnumSTATDATA> {
-            Err(windows::core::Error::from_hresult(windows::core::HRESULT(-2147221501)))
+        fn EnumDAdvise(&self) -> windows::core::Result<windows::Win32::System::Com::IEnumSTATDATA> {
+            Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                -2147221501,
+            )))
         }
     }
 
@@ -2630,7 +2909,6 @@ mod imp {
             windows::core::HRESULT(262_402) // DRAGDROP_S_USEDEFAULTCURSORS
         }
     }
-
 }
 
 pub use imp::*;
