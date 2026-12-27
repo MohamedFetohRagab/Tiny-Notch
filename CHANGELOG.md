@@ -3,6 +3,20 @@
 All notable changes to Tiny Notch. Versions were built and tested
 iteratively on a real Windows machine.
 
+## 0.20.0
+
+- Professional installer wizard: Welcome (what Tiny Notch is
+  and why it was made), Features, Options (install location,
+  start with Windows, Start Menu shortcut, launch on finish),
+  progress, and Finish — with the same treatment for uninstall.
+- Album art fix: browsers report the new title before their
+  thumbnail stream switches, so the old one-shot fetch grabbed
+  the previous song's picture and kept it. Art is now bound to
+  a per-track generation, refetched on a short schedule until
+  it settles, verified against the track after each fetch, and
+  a corrected picture replaces the texture mid-song. The
+  playing session is preferred when several apps have sessions.
+
 ## 0.19.0
 
 - Renamed to **Tiny Notch** (exe, installer, shortcut, tray,
