@@ -53,18 +53,45 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 ui.horizontal_wrapped(|ui| {
                     for (value, label, pal) in theme::STYLES {
                         let selected = cfg.style == *value;
-                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(112.0, 32.0), egui::Sense::click());
+                        let (rect, resp) =
+                            ui.allocate_exact_size(egui::vec2(112.0, 32.0), egui::Sense::click());
                         let resp = theme::pointer(resp);
                         let (hover, press) = theme::interaction(ui, &resp);
-                        let bg = egui::Color32::from_rgba_unmultiplied(pal.bg.0, pal.bg.1, pal.bg.2, 255);
+                        let bg = egui::Color32::from_rgba_unmultiplied(
+                            pal.bg.0, pal.bg.1, pal.bg.2, 255,
+                        );
                         let draw_rect = rect.shrink(press * 0.5);
                         ui.painter().rect_filled(draw_rect, 15.0, bg);
-                        ui.painter().rect_stroke(draw_rect, 15.0, egui::Stroke::new(if selected { 2.0_f32 } else { 1.0_f32 }, if selected { accent } else { theme::border().lerp_to_gamma(theme::highlight(), hover) }), egui::StrokeKind::Inside);
+                        ui.painter().rect_stroke(
+                            draw_rect,
+                            15.0,
+                            egui::Stroke::new(
+                                if selected { 2.0_f32 } else { 1.0_f32 },
+                                if selected {
+                                    accent
+                                } else {
+                                    theme::border().lerp_to_gamma(theme::highlight(), hover)
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
                         theme::focus_ring(ui.painter(), rect, 15.0, &resp, accent);
                         let dot = egui::Color32::from_rgb(pal.accent.0, pal.accent.1, pal.accent.2);
-                        ui.painter().circle_filled(egui::pos2(rect.min.x + 15.0, rect.center().y), 6.0, dot);
-                        let fg = egui::Color32::from_rgba_unmultiplied(pal.text.0, pal.text.1, pal.text.2, 255);
-                        ui.painter().text(egui::pos2(rect.min.x + 27.0, rect.center().y), egui::Align2::LEFT_CENTER, *label, egui::FontId::proportional(theme::TYPE_CAPTION), fg);
+                        ui.painter().circle_filled(
+                            egui::pos2(rect.min.x + 15.0, rect.center().y),
+                            6.0,
+                            dot,
+                        );
+                        let fg = egui::Color32::from_rgba_unmultiplied(
+                            pal.text.0, pal.text.1, pal.text.2, 255,
+                        );
+                        ui.painter().text(
+                            egui::pos2(rect.min.x + 27.0, rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            *label,
+                            egui::FontId::proportional(theme::TYPE_CAPTION),
+                            fg,
+                        );
                         if resp.clicked() && !selected {
                             cfg.style = value.to_string();
                             theme::set_style(value);
@@ -73,7 +100,10 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                     }
                 });
                 ui.add_space(3.0);
-                theme::label(ui, theme::faint("Frosted solid styles, readable on any wallpaper."));
+                theme::label(
+                    ui,
+                    theme::faint("Frosted solid styles, readable on any wallpaper."),
+                );
                 ui.add_space(10.0);
                 // v19 accent picker (back by request): swatches
                 // override the style accent on every style.
@@ -82,34 +112,77 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 ui.horizontal_wrapped(|ui| {
                     // "Style" = follow the selected style's accent.
                     let style_selected = !cfg.accent_explicit;
-                    let (rect, resp) = ui.allocate_exact_size(egui::vec2(58.0, 30.0), egui::Sense::click());
+                    let (rect, resp) =
+                        ui.allocate_exact_size(egui::vec2(58.0, 30.0), egui::Sense::click());
                     let resp = theme::pointer(resp).on_hover_text("Use the style's accent");
                     let (hover, press) = theme::interaction(ui, &resp);
-                    theme::surface(ui.painter(), rect, 15.0, theme::card_hover().gamma_multiply(0.55 + hover * 0.45), hover, press);
+                    theme::surface(
+                        ui.painter(),
+                        rect,
+                        15.0,
+                        theme::card_hover().gamma_multiply(0.55 + hover * 0.45),
+                        hover,
+                        press,
+                    );
                     if style_selected {
-                        ui.painter().rect_stroke(rect.shrink(press * 0.5), 15.0, egui::Stroke::new(2.0_f32, accent), egui::StrokeKind::Inside);
+                        ui.painter().rect_stroke(
+                            rect.shrink(press * 0.5),
+                            15.0,
+                            egui::Stroke::new(2.0_f32, accent),
+                            egui::StrokeKind::Inside,
+                        );
                     }
                     theme::focus_ring(ui.painter(), rect, 15.0, &resp, accent);
-                    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Style", egui::FontId::proportional(theme::TYPE_CAPTION), theme::text());
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "Style",
+                        egui::FontId::proportional(theme::TYPE_CAPTION),
+                        theme::text(),
+                    );
                     if resp.clicked() && cfg.accent_explicit {
                         cfg.accent_explicit = false;
                         changed = true;
                     }
                     for (name, rgb) in theme::ACCENTS {
                         let selected = cfg.accent_explicit && cfg.accent == [rgb.0, rgb.1, rgb.2];
-                        let (rect, resp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+                        let (rect, resp) =
+                            ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
                         let resp = theme::pointer(resp).on_hover_text(*name);
                         let (hover, press) = theme::interaction(ui, &resp);
                         let col = egui::Color32::from_rgb(rgb.0, rgb.1, rgb.2);
-                        ui.painter().circle_filled(rect.center(), 12.0 + hover * 0.8 - press * 0.8, col);
-                        ui.painter().circle_stroke(rect.center(), 12.0 + hover * 0.8 - press * 0.8, egui::Stroke::new(theme::BORDER_W_THIN, theme::border()));
+                        ui.painter().circle_filled(
+                            rect.center(),
+                            12.0 + hover * 0.8 - press * 0.8,
+                            col,
+                        );
+                        ui.painter().circle_stroke(
+                            rect.center(),
+                            12.0 + hover * 0.8 - press * 0.8,
+                            egui::Stroke::new(theme::BORDER_W_THIN, theme::border()),
+                        );
                         if selected {
-                            ui.painter().circle_stroke(rect.center(), 14.5, egui::Stroke::new(2.0_f32, theme::text()));
+                            ui.painter().circle_stroke(
+                                rect.center(),
+                                14.5,
+                                egui::Stroke::new(2.0_f32, theme::text()),
+                            );
                         } else if hover > 0.01 {
-                            ui.painter().circle_stroke(rect.center(), 14.5, egui::Stroke::new(1.0_f32, theme::highlight().gamma_multiply(hover)));
+                            ui.painter().circle_stroke(
+                                rect.center(),
+                                14.5,
+                                egui::Stroke::new(
+                                    1.0_f32,
+                                    theme::highlight().gamma_multiply(hover),
+                                ),
+                            );
                         }
                         if resp.has_focus() {
-                            ui.painter().circle_stroke(rect.center(), 14.5, egui::Stroke::new(1.5_f32, accent));
+                            ui.painter().circle_stroke(
+                                rect.center(),
+                                14.5,
+                                egui::Stroke::new(1.5_f32, accent),
+                            );
                         }
                         if resp.clicked() && !selected {
                             cfg.accent = [rgb.0, rgb.1, rgb.2];
@@ -122,14 +195,25 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 // v19 idle/sleep GIF upload.
                 theme::label(ui, theme::body("Idle GIF"));
                 ui.add_space(3.0);
-                theme::label(ui, theme::faint(if cfg.idle_gif_name.is_empty() {
-                    "When idle, the default mascot shows. Upload a GIF and it plays instead."
-                } else {
-                    "Your GIF plays in the pill when idle."
-                }));
+                theme::label(
+                    ui,
+                    theme::faint(if cfg.idle_gif_name.is_empty() {
+                        "When idle, the default mascot shows. Upload a GIF and it plays instead."
+                    } else {
+                        "Your GIF plays in the pill when idle."
+                    }),
+                );
                 ui.add_space(7.0);
                 ui.horizontal(|ui| {
-                    if pill_button(ui, if cfg.idle_gif_name.is_empty() { "Upload GIF…" } else { "Change GIF…" }, accent) {
+                    if pill_button(
+                        ui,
+                        if cfg.idle_gif_name.is_empty() {
+                            "Upload GIF…"
+                        } else {
+                            "Change GIF…"
+                        },
+                        accent,
+                    ) {
                         if let Some(path) = crate::win::pick_gif() {
                             match crate::idle_gif::store_idle_gif(std::path::Path::new(&path)) {
                                 Ok(name) => {
@@ -138,7 +222,9 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                                     changed = true;
                                 }
                                 Err(e) => {
-                                    ui.memory_mut(|m| m.data.insert_temp(egui::Id::new("tiny-gif-error"), e));
+                                    ui.memory_mut(|m| {
+                                        m.data.insert_temp(egui::Id::new("tiny-gif-error"), e)
+                                    });
                                 }
                             }
                         }
@@ -153,31 +239,39 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                         }
                     }
                 });
-                if let Some(err) = ui.memory(|m| m.data.get_temp::<String>(egui::Id::new("tiny-gif-error"))) {
+                if let Some(err) =
+                    ui.memory(|m| m.data.get_temp::<String>(egui::Id::new("tiny-gif-error")))
+                {
                     ui.add_space(5.0);
-                    theme::label(ui, egui::RichText::new(err).size(theme::TYPE_CAPTION).color(theme::danger_soft()));
+                    theme::label(
+                        ui,
+                        egui::RichText::new(err)
+                            .size(theme::TYPE_CAPTION)
+                            .color(theme::danger_soft()),
+                    );
                 }
                 ui.add_space(7.0);
-                if slider_row(ui, accent, "Width", &mut cfg.expanded_width, 360.0..=560.0, " px") {
+                if slider_row(
+                    ui,
+                    accent,
+                    "Width",
+                    &mut cfg.expanded_width,
+                    360.0..=560.0,
+                    " px",
+                ) {
                     changed = true;
                 }
                 ui.add_space(7.0);
-                if slider_row(ui, accent, "Height", &mut cfg.expanded_height, 200.0..=400.0, " px") {
+                if slider_row(
+                    ui,
+                    accent,
+                    "Height",
+                    &mut cfg.expanded_height,
+                    200.0..=400.0,
+                    " px",
+                ) {
                     changed = true;
                 }
-            });
-            ui.add_space(theme::SPACE_MD);
-
-            theme::label(ui, theme::section("Music"));
-            ui.add_space(7.0);
-            theme::card_frame().show(ui, |ui| {
-                icon_row(ui, icons::MUSIC, accent, "Show lyrics", |ui| {
-                    if theme::toggle(ui, &mut cfg.show_lyrics, accent) {
-                        changed = true;
-                    }
-                });
-                ui.add_space(3.0);
-                theme::label(ui, theme::faint("Synced lyrics from LRCLIB. Only the song title, artist and length are sent; off means no requests."));
             });
             ui.add_space(theme::SPACE_MD);
 
@@ -278,11 +372,17 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                     changed = true;
                 }
                 ui.add_space(7.0);
-                icon_row(ui, icons::LIGHTNING, accent, "Battery / charging peek", |ui| {
-                    if theme::toggle(ui, &mut cfg.battery_peek, accent) {
-                        changed = true;
-                    }
-                });
+                icon_row(
+                    ui,
+                    icons::LIGHTNING,
+                    accent,
+                    "Battery / charging peek",
+                    |ui| {
+                        if theme::toggle(ui, &mut cfg.battery_peek, accent) {
+                            changed = true;
+                        }
+                    },
+                );
                 ui.add_space(7.0);
                 ui.separator();
                 ui.add_space(7.0);
@@ -302,11 +402,14 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                 });
             });
             ui.add_space(10.0);
-            theme::label(ui, theme::faint(&format!(
-                "Tiny Notch {} · Settings: {}",
-                env!("CARGO_PKG_VERSION"),
-                crate::config::config_path().display()
-            )));
+            theme::label(
+                ui,
+                theme::faint(&format!(
+                    "Tiny Notch {} · Settings: {}",
+                    env!("CARGO_PKG_VERSION"),
+                    crate::config::config_path().display()
+                )),
+            );
             ui.add_space(theme::SPACE_XS);
         });
     if changed {

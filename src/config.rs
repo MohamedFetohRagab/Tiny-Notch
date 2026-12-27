@@ -60,15 +60,6 @@ pub struct Config {
     pub auto_hide_delay_secs: f32,
     /// "windows" (follow Windows time format, default), "12h", "24h".
     pub clock_format: String,
-    /// v21: show synced lyrics (LRCLIB) on the music page.
-    /// On by default (user request); turning it off stops all
-    /// lyrics requests.
-    #[serde(default = "default_true")]
-    pub show_lyrics: bool,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 impl Default for Config {
@@ -104,7 +95,6 @@ impl Default for Config {
             auto_hide_explicit: false,
             auto_hide_delay_secs: 5.0,
             clock_format: "windows".to_string(),
-            show_lyrics: true,
         }
     }
 }
@@ -286,13 +276,11 @@ mod tests {
     fn config_roundtrip_preserves_fields() {
         let cfg = Config {
             style: "glass".to_string(),
-            show_lyrics: false,
             ..Default::default()
         };
         let text = serde_json::to_string_pretty(&cfg).unwrap();
         let back: Config = serde_json::from_str(&text).unwrap();
         assert_eq!(back.style, "glass");
-        assert!(!back.show_lyrics);
     }
     #[test]
     fn old_config_without_explicit_flag_parses() {

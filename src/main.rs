@@ -8,7 +8,6 @@ mod icons;
 mod icons_data;
 mod idle_gif;
 mod log;
-mod lyrics;
 mod pages;
 mod pen_overlay;
 mod state;

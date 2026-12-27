@@ -39,11 +39,6 @@ pub struct NotchApp {
     thumb_revision: u64,
     /// v21 dominant album colour for the Glass tint gradient.
     art_tint: Option<egui::Color32>,
-    /// v21 synced lyrics (LRCLIB) for the current track.
-    lyrics: Option<crate::lyrics::Lyrics>,
-    lyrics_key: String,
-    lyrics_tx: Sender<crate::lyrics::Lyrics>,
-    lyrics_rx: Receiver<crate::lyrics::Lyrics>,
     notifs: NotifState,
     notif_rx: Receiver<NotifState>,
     notif_cmd: Sender<NotifCmd>,
@@ -157,8 +152,6 @@ impl NotchApp {
         let (media_tx, media_rx) = channel();
         let (media_cmd, media_cmd_rx) = channel();
         win::spawn_media(media_tx, media_cmd_rx);
-        let (lyrics_tx, lyrics_rx) = channel();
-        let lyrics_rx = wake_on(lyrics_rx, ctx.clone(), |_| None::<()>);
         let (notif_tx, notif_rx) = channel();
         let (notif_cmd, notif_cmd_rx) = channel();
         win::spawn_notifications(notif_tx, notif_cmd_rx);
@@ -218,10 +211,6 @@ impl NotchApp {
             thumb_generation: 0,
             thumb_revision: 0,
             art_tint: None,
-            lyrics: None,
-            lyrics_key: String::new(),
-            lyrics_tx,
-            lyrics_rx,
             notifs: NotifState::default(),
             notif_rx,
             notif_cmd,
@@ -386,27 +375,6 @@ impl NotchApp {
             // The media thread re-sends bytes with each
             // snapshot, so nothing needs the stored copy.
             m.thumbnail_png = None;
-            // v21 lyrics: fetch once per track when enabled.
-            let key = crate::lyrics::track_key(&m.title, &m.artist);
-            if self.cfg.show_music
-                && self.cfg.show_lyrics
-                && !m.title.is_empty()
-                && key != self.lyrics_key
-            {
-                self.lyrics_key = key;
-                self.lyrics = None;
-                crate::lyrics::spawn_fetch(
-                    self.lyrics_tx.clone(),
-                    m.title.clone(),
-                    m.artist.clone(),
-                    m.album.clone(),
-                    m.duration_secs,
-                );
-            }
-            if !self.cfg.show_lyrics || !self.cfg.show_music {
-                self.lyrics = None;
-                self.lyrics_key.clear();
-            }
             self.media = m;
         }
         let mut latest_notifs = None;
@@ -484,12 +452,6 @@ impl NotchApp {
             self.known_notif_ids = n.items.iter().map(|i| i.id).collect();
             self.notifs_primed = true;
             self.notifs = n;
-        }
-        while let Ok(found) = self.lyrics_rx.try_recv() {
-            // Drop stale results for a previous track.
-            if found.key == self.lyrics_key {
-                self.lyrics = Some(found);
-            }
         }
         while let Ok(d) = self.devices_rx.try_recv() {
             self.devices = d;
@@ -779,8 +741,6 @@ impl eframe::App for NotchApp {
             self.thumb_tex = None;
             self.thumb_revision = 0;
             self.art_tint = None;
-            self.lyrics = None;
-            self.lyrics_key.clear();
         }
         if !self.cfg.show_notifications && !self.notif_icon_tex.is_empty() {
             self.notif_icon_tex.clear();
@@ -1705,27 +1665,14 @@ impl NotchApp {
         content.set_opacity(ease_t);
         match self.page {
             Page::Music => {
-                // Lyrics toggle lives on the page too; keep the
-                // Settings toggle in sync via the same config.
-                let mut show_lyrics = self.cfg.show_lyrics;
-                let changed = pages::music::ui(
+                pages::music::ui(
                     &mut content,
                     &self.media,
                     self.thumb_tex.as_ref(),
                     &self.media_cmd,
                     accent,
-                    self.lyrics.as_ref(),
-                    &mut show_lyrics,
                     self.art_tint,
                 );
-                if changed {
-                    self.cfg.show_lyrics = show_lyrics;
-                    if !show_lyrics {
-                        self.lyrics = None;
-                        self.lyrics_key.clear();
-                    }
-                    self.cfg.save();
-                }
             }
             Page::Notifications => pages::notifications::ui(
                 &mut content,

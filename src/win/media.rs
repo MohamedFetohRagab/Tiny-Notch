@@ -231,11 +231,44 @@ pub fn spawn_media(tx: Sender<MediaState>, rx: Receiver<MediaCmd>) {
                     .map(|s| s.to_string())
                     .unwrap_or_default();
                 st.source_app = friendly_app(&raw_id);
+                // Playing state first: timeline Position is the
+                // position AS OF LastUpdatedTime, and browsers
+                // update it rarely — using it raw made the seek
+                // bar lag the song by tens of seconds (user
+                // 28 Dec: song at 1:00, bar at 0:30). Age it by
+                // wall-clock time since LastUpdatedTime.
+                if let Ok(info) = session.GetPlaybackInfo() {
+                    st.seek_enabled = info
+                        .Controls()
+                        .and_then(|c| c.IsPlaybackPositionEnabled())
+                        .unwrap_or(false);
+                    if let Ok(s) = info.PlaybackStatus() {
+                        st.playing =
+                            s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
+                    }
+                }
                 if let Ok(timeline) = session.GetTimelineProperties() {
-                    let pos = timeline
+                    let mut pos = timeline
                         .Position()
                         .map(|t| t.Duration as f64 / 1e7)
                         .unwrap_or(0.0);
+                    if st.playing {
+                        if let Ok(updated) = timeline.LastUpdatedTime() {
+                            // DateTime.UniversalTime: 100ns ticks
+                            // since 1601-01-01 UTC.
+                            let now_ticks = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| {
+                                    (d.as_secs() + 11_644_473_600) * 10_000_000
+                                        + u64::from(d.subsec_nanos()) / 100
+                                })
+                                .unwrap_or(0) as i64;
+                            let age = (now_ticks - updated.UniversalTime) as f64 / 1e7;
+                            if (0.0..=3600.0).contains(&age) {
+                                pos += age;
+                            }
+                        }
+                    }
                     let end = timeline
                         .EndTime()
                         .map(|t| t.Duration as f64 / 1e7)
@@ -247,16 +280,6 @@ pub fn spawn_media(tx: Sender<MediaState>, rx: Receiver<MediaCmd>) {
                     if end > start {
                         st.duration_secs = end - start;
                         st.position_secs = (pos - start).clamp(0.0, st.duration_secs);
-                    }
-                }
-                if let Ok(info) = session.GetPlaybackInfo() {
-                    st.seek_enabled = info
-                        .Controls()
-                        .and_then(|c| c.IsPlaybackPositionEnabled())
-                        .unwrap_or(false);
-                    if let Ok(s) = info.PlaybackStatus() {
-                        st.playing =
-                            s == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
                     }
                 }
                 if let Ok(props) = session.TryGetMediaPropertiesAsync().and_then(|o| o.get()) {

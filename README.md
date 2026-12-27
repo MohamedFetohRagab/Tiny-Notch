@@ -122,19 +122,14 @@ Settings are stored in `%APPDATA%\TinyNotch\tiny-notch.json`
 
 Tiny Notch is local-first. It reads Windows notifications, media
 sessions, and Bluetooth device state on your own machine: no
-accounts, no analytics. The one exception is lyrics: with
-the lyrics toggle on the music page (or Settings > Music > Show lyrics) on (default), the current song's
-title, artist, album and length are sent to LRCLIB
-(lrclib.net) to fetch synced lyrics. Turn it off and Tiny Notch
-makes no network calls at all.
+accounts, no analytics, and no network calls at all.
 
 ## Troubleshooting
 
 Tiny Notch keeps a small log at `%APPDATA%\TinyNotch\log.txt`
 (rotated to `log.old.txt` past 256 KiB). It records operational
 facts only — startup, config save/load failures, worker and
-registry errors, panics — never notification text, lyrics
-queries, or file paths you picked. If something misbehaves,
+registry errors, panics — never notification text or file paths you picked. If something misbehaves,
 check the log first and include the relevant lines in a bug
 report.
 
@@ -204,7 +199,7 @@ Windows runner failed before.
   devices, pen, shelf, shortcuts, timer, water, settings).
 - `src/state.rs`, `src/config.rs`, `src/theme.rs` — shared
   state/pure logic, settings, styles/design tokens.
-- `src/lyrics.rs` (LRCLIB + LRC parsing), `src/arabic.rs`
+- `src/arabic.rs`
   (reshaping/bidi), `src/idle_gif.rs`, `src/log.rs` (file
   logger), `src/pen_overlay.rs`, `src/bin/tiny-notch-setup.rs`
   (installer/uninstaller).
@@ -218,7 +213,7 @@ Windows runner failed before.
   implementation.
 - Music page layout and Glass look inspired by
   [wyspa / Ripple Island](https://github.com/DrQwerciaks/wyspa)
-  (MIT); lyrics come from [LRCLIB](https://lrclib.net). No wyspa
+  (MIT). No wyspa
   code or assets are used.
 - Built with [egui/eframe](https://github.com/emilk/egui) and the
   official [windows](https://github.com/microsoft/windows-rs) crate.

@@ -1,5 +1,4 @@
 use crate::icons;
-use crate::lyrics::Lyrics;
 use crate::state::{MediaCmd, MediaState};
 use crate::theme;
 use eframe::egui;
@@ -28,12 +27,8 @@ pub fn ui(
     thumb: Option<&egui::TextureHandle>,
     cmd: &Sender<MediaCmd>,
     accent: egui::Color32,
-    lyrics: Option<&Lyrics>,
-    show_lyrics: &mut bool,
     art_tint: Option<egui::Color32>,
-) -> bool {
-    // Returns true when the lyrics toggle changed (caller saves).
-    let mut changed = false;
+) {
     if !media.has_session || (media.title.is_empty() && media.artist.is_empty() && !media.playing) {
         theme::empty_state(
             ui,
@@ -42,7 +37,7 @@ pub fn ui(
             "Play something in YouTube, Spotify, Anghami, or any app",
             accent,
         );
-        return changed;
+        return;
     }
     let time = ui.input(|i| i.time) as f32;
     let playing = effective_playing(ui, media);
@@ -79,8 +74,8 @@ pub fn ui(
     // left column width from the approved preview so the
     // right column keeps its room.
     let cards_h = 52.0;
-    let art_side = (area.height() * 0.86)
-        .min(area.width() * 0.42)
+    let art_side = (area.height() * 0.62)
+        .min(area.width() * 0.34)
         .min(area.height());
     let art_w = art_side;
     let art_h = art_side;
@@ -171,33 +166,7 @@ pub fn ui(
             }
             theme::one_line(&mut child, rt, text_w);
         };
-    // Title row: song title, lyrics toggle beside it in the
-    // same flow at the right end (user 27 Dec 22:26).
-    let toggle_rect =
-        egui::Rect::from_min_size(egui::pos2(right - 40.0, y), egui::vec2(40.0, 34.0));
-    {
-        let title_w = (text_w - 48.0).max(60.0);
-        let mut child = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(egui::Rect::from_min_size(
-                    egui::pos2(text_x, y),
-                    egui::vec2(title_w, 23.0),
-                ))
-                .layout(egui::Layout::top_down(egui::Align::Min)),
-        );
-        theme::one_line(
-            &mut child,
-            egui::RichText::new(crate::arabic::shape(&theme::preview_line(title)))
-                .size(17.0)
-                .strong()
-                .color(theme::text()),
-            title_w,
-        );
-    }
-    if lyrics_toggle(ui, toggle_rect, *show_lyrics, accent) {
-        *show_lyrics = !*show_lyrics;
-        changed = true;
-    }
+    line(ui, y, title, 17.0, true, theme::text());
     y += 26.0;
     // Title only + one small artist line; no album line
     // (user 27 Dec 22:34: not lots of info).
@@ -210,24 +179,7 @@ pub fn ui(
             false,
             theme::text_dim(),
         );
-        y += 16.0;
     }
-    // Lyrics area: exists only while enabled, very small
-    // font; disabled = no space at all (layout collapses).
-    if *show_lyrics {
-        y += 6.0;
-        if let Some(lyrics) = lyrics {
-            let (cur, next) = lyrics.current_next(live_pos, media.duration_secs);
-            if let Some(cur) = cur {
-                line(ui, y, cur, theme::TYPE_CAPTION, true, theme::text());
-                y += 15.0;
-            }
-            if let Some(next) = next {
-                line(ui, y, next, theme::TYPE_FAINT, false, theme::text_faint());
-            }
-        }
-    }
-
     // Normal seek bar + times, pinned above transport.
     if media.duration_secs > 1.0 {
         let seek_rect =
@@ -256,7 +208,7 @@ pub fn ui(
     // music bar (right column full width). No volume control.
     let transport_rect =
         egui::Rect::from_min_size(egui::pos2(text_x, cards_y), egui::vec2(text_w, cards_h));
-    glass_card(ui.painter(), transport_rect);
+    let _ = transport_rect; // no card/border around transport (user 28 Dec)
     let glyphs = [
         (icons::PREVIOUS, 0),
         (if playing { icons::PAUSE } else { icons::PLAY }, 1),
@@ -283,50 +235,6 @@ pub fn ui(
     if playing {
         ui.ctx().request_repaint();
     }
-    changed
-}
-
-/// Lyrics on/off button on the music page itself: quote icon
-/// in a soft pill; accent-tinted when on, dim with a diagonal
-/// slash through it when off (user request 27 Dec).
-fn lyrics_toggle(ui: &mut egui::Ui, rect: egui::Rect, on: bool, accent: egui::Color32) -> bool {
-    let resp =
-        theme::pointer(ui.interact(rect, ui.id().with("lyrics-toggle"), egui::Sense::click()))
-            .on_hover_text(if on { "Lyrics on" } else { "Lyrics off" });
-    let (hover, press) = theme::interaction(ui, &resp);
-    let fill = if on {
-        accent.gamma_multiply(0.20 + hover * 0.10)
-    } else {
-        theme::card().gamma_multiply(0.4 + hover * 0.6)
-    };
-    theme::surface(ui.painter(), rect, theme::RADIUS_MEDIUM, fill, hover, press);
-    if on {
-        ui.painter().rect_stroke(
-            rect.shrink(press * 0.5),
-            theme::RADIUS_MEDIUM,
-            egui::Stroke::new(theme::BORDER_W, accent.gamma_multiply(0.5)),
-            egui::StrokeKind::Inside,
-        );
-    }
-    theme::focus_ring(ui.painter(), rect, theme::RADIUS_MEDIUM, &resp, accent);
-    let color = if on { accent } else { theme::text_faint() };
-    icons::draw(ui.painter(), rect.center(), icons::LYRICS, 20.0, color);
-    if !on {
-        // Struck through: slash across the whole icon.
-        let a = egui::pos2(rect.min.x + 9.0, rect.max.y - 8.0);
-        let b = egui::pos2(rect.max.x - 9.0, rect.min.y + 8.0);
-        ui.painter()
-            .line_segment([a, b], egui::Stroke::new(2.6_f32, theme::bg()));
-        ui.painter()
-            .line_segment([a, b], egui::Stroke::new(1.6_f32, theme::text_dim()));
-    }
-    resp.clicked()
-}
-
-fn glass_card(painter: &egui::Painter, rect: egui::Rect) {
-    // Shared surface recipe: fill, very thin rim (user
-    // 27 Dec 22:29), restrained top highlight.
-    theme::surface(painter, rect, theme::RADIUS_LARGE, theme::card(), 0.0, 0.0);
 }
 
 /// Interactive seek bar: click or drag to jump in the song.
@@ -478,10 +386,14 @@ fn live_position(ui: &egui::Ui, media: &MediaState, playing: bool) -> f64 {
                 reported
             } else {
                 let predicted = a.pos + (now - a.at).max(0.0);
-                if (reported - predicted).abs() > 2.0 {
-                    reported // seek / track jump: resync instantly
+                if now - a.at > 5.0 || (reported - predicted).abs() > 1.5 {
+                    reported // stale anchor / seek / jump: resync
                 } else {
-                    predicted.max(a.pos) // monotonic, no fighting
+                    // Drift-correct toward the (now accurate)
+                    // reported position instead of ignoring it:
+                    // ignoring small gaps let error accumulate
+                    // until the bar was far from the song.
+                    predicted + (reported - predicted) * 0.35
                 }
             }
         }
