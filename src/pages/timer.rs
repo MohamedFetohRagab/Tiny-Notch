@@ -34,6 +34,8 @@ pub struct TimerState {
     pub break_phase: bool,
     /// Which countdown is armed: plain timer or pomodoro phase.
     pomodoro_armed: bool,
+    /// Paused progress of the other mode: (left, total, break).
+    parked: [Option<(Duration, Duration, bool)>; 2],
     sw_started: Option<Instant>,
     sw_elapsed: Duration,
     laps: Vec<Duration>,
@@ -48,6 +50,7 @@ impl TimerState {
             total: Duration::from_secs(cfg.timer_minutes.max(1) as u64 * 60),
             break_phase: false,
             pomodoro_armed: false,
+            parked: [None; 2],
             sw_started: None,
             sw_elapsed: Duration::ZERO,
             laps: Vec::new(),
@@ -107,6 +110,26 @@ impl TimerState {
         self.paused_left = Some(total);
         self.deadline = None;
         self.pomodoro_armed = pomodoro;
+    }
+
+    /// Show one countdown mode. A running countdown is left alone.
+    fn switch(&mut self, pomodoro: bool, fresh: Duration) {
+        if self.deadline.is_some()
+            || (self.pomodoro_armed == pomodoro && self.paused_left.is_some())
+        {
+            return;
+        }
+        if let Some(left) = self.paused_left {
+            self.parked[self.pomodoro_armed as usize] = Some((left, self.total, self.break_phase));
+        }
+        if let Some((left, total, brk)) = self.parked[pomodoro as usize].take() {
+            self.arm(total, pomodoro);
+            self.paused_left = Some(left);
+            self.break_phase = brk;
+        } else {
+            self.break_phase = false;
+            self.arm(fresh, pomodoro);
+        }
     }
 
     fn start_pause_countdown(&mut self) {
@@ -215,15 +238,8 @@ pub fn ui(
 
             match timer.tab {
                 TimerTab::Timer => {
-                    if !timer.pomodoro_armed
-                        && timer.deadline.is_none()
-                        && timer.paused_left.is_none()
-                    {
-                        timer.arm(
-                            Duration::from_secs(cfg.timer_minutes.max(1) as u64 * 60),
-                            false,
-                        );
-                    }
+                    let fresh = Duration::from_secs(cfg.timer_minutes.max(1) as u64 * 60);
+                    timer.switch(false, fresh);
                     big_time(ui, timer.remaining().unwrap_or(timer.total), accent);
                     progress(ui, timer, accent);
                     ui.add_space(theme::SPACE_SM);
@@ -279,10 +295,7 @@ pub fn ui(
                 }
                 TimerTab::Pomodoro => {
                     let (focus, _brk) = pomo_preset(cfg);
-                    if !timer.pomodoro_armed && timer.deadline.is_none() {
-                        timer.break_phase = false;
-                        timer.arm(Duration::from_secs(focus * 60), true);
-                    }
+                    timer.switch(true, Duration::from_secs(focus * 60));
                     ui.vertical_centered(|ui| {
                         theme::label(
                             ui,
