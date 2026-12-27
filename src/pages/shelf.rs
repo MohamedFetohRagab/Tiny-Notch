@@ -19,15 +19,38 @@ pub struct ShelfItem {
     pub stored: PathBuf,
 }
 
-#[derive(Default)]
 pub struct ShelfState {
     pub items: Vec<ShelfItem>,
     pub note: String,
 }
 
+impl Default for ShelfState {
+    fn default() -> Self {
+        let items = std::fs::read_dir(Self::shelf_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let meta = e.metadata().ok().filter(|m| m.is_file())?;
+                let stored = e.path();
+                Some(ShelfItem {
+                    name: e.file_name().to_string_lossy().into_owned(),
+                    size: meta.len(),
+                    hash: content_hash(&stored),
+                    stored,
+                })
+            })
+            .collect();
+        Self {
+            items,
+            note: String::new(),
+        }
+    }
+}
+
 impl ShelfState {
     fn shelf_dir() -> PathBuf {
-        std::env::temp_dir().join("TinyNotchShelf")
+        crate::config::config_dir().join("shelf")
     }
     fn add(&mut self, src: &PathBuf) {
         let meta = match std::fs::metadata(src) {
