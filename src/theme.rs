@@ -65,7 +65,14 @@ pub const STYLES: &[(&str,&str,Palette)] = &[
     // frosted variants that actually look good in egui.
     ("classic","Classic Black",Palette{bg:(8,8,10,255),card:(255,255,255,22),card_hover:(255,255,255,40),border:(255,255,255,24),text:(255,255,255,248),dim:(255,255,255,170),faint:(255,255,255,132),accent:(56,189,248)}),
     ("acrylic","Acrylic",Palette{bg:(32,40,52,255),card:(255,255,255,34),card_hover:(255,255,255,56),border:(255,255,255,72),text:(255,255,255,252),dim:(226,238,255,215),faint:(205,222,245,175),accent:(125,211,252)}),
-    ("glass","Glass",Palette{bg:(24,29,38,255),card:(255,255,255,30),card_hover:(255,255,255,52),border:(255,255,255,58),text:(255,255,255,250),dim:(232,240,252,200),faint:(210,224,242,160),accent:(147,197,253)}),
+    // v21 Glass, after the wyspa/Ripple Island screenshot the
+    // user sent: warm translucent tinted glass, bright rim,
+    // soft white cards. Their glass is rustyfiles' HyperGlass
+    // blur engine; ours cannot blur (layered click-through
+    // window), so this is a near-opaque warm tint plus an
+    // album-art-colour gradient painted in the pill (app.rs)
+    // and on the music page — the tint follows the song.
+    ("glass","Glass",Palette{bg:(43,26,30,242),card:(255,255,255,30),card_hover:(255,255,255,54),border:(255,255,255,74),text:(255,255,255,252),dim:(255,240,235,205),faint:(255,232,224,165),accent:(251,191,36)}),
     ("midnight","Midnight Blue",Palette{bg:(8,18,40,255),card:(96,165,250,34),card_hover:(96,165,250,58),border:(147,197,253,56),text:(239,246,255,252),dim:(191,219,254,205),faint:(160,200,250,165),accent:(96,165,250)}),
     ("light","Light",Palette{bg:(243,245,248,255),card:(15,23,42,20),card_hover:(15,23,42,36),border:(15,23,42,42),text:(15,23,42,250),dim:(51,65,85,220),faint:(90,105,128,205),accent:(2,132,199)}),
     ("sunset","Sunset",Palette{bg:(34,16,26,255),card:(251,146,60,34),card_hover:(251,146,60,58),border:(253,186,116,58),text:(255,247,237,252),dim:(254,215,170,210),faint:(240,195,150,175),accent:(251,146,60)}),
@@ -78,6 +85,7 @@ pub fn set_style(name:&str){
 pub fn palette()->Palette{STYLES[CURRENT.load(std::sync::atomic::Ordering::Relaxed).min(STYLES.len()-1)].2}
 pub fn current_style()->&'static str{STYLES[CURRENT.load(std::sync::atomic::Ordering::Relaxed).min(STYLES.len()-1)].0}
 pub fn is_acrylic()->bool{current_style()=="acrylic"}
+pub fn is_glass()->bool{current_style()=="glass"}
 pub fn style_accent()->egui::Color32{let a=palette().accent;egui::Color32::from_rgb(a.0,a.1,a.2)}
 fn c(t:(u8,u8,u8,u8))->egui::Color32{egui::Color32::from_rgba_unmultiplied(t.0,t.1,t.2,t.3)}
 pub fn bg() -> egui::Color32 { c(palette().bg) }
