@@ -16,11 +16,14 @@ enum Peek {
     Text { icon: crate::icons::Icon, text: String },
     Battery { percent: Option<u8>, charging: bool, low: bool },
     Water,
+    /// Timer/pomodoro finished. Own variant (not Text) so a
+    /// disabled Timer page can gate it (27 Dec).
+    Timer { text: String },
 }
 
 impl Peek {
     fn is_hud(&self) -> bool {
-        matches!(self, Peek::Volume { .. } | Peek::Brightness { .. } | Peek::Text { .. })
+        matches!(self, Peek::Volume { .. } | Peek::Brightness { .. } | Peek::Text { .. } | Peek::Timer { .. })
     }
 }
 
@@ -82,6 +85,13 @@ pub struct NotchApp {
     thumb_key: String,
     thumb_generation: u64,
     thumb_revision: u64,
+    /// v21 dominant album colour for the Glass tint gradient.
+    art_tint: Option<egui::Color32>,
+    /// v21 synced lyrics (LRCLIB) for the current track.
+    lyrics: Option<crate::lyrics::Lyrics>,
+    lyrics_key: String,
+    lyrics_tx: Sender<crate::lyrics::Lyrics>,
+    lyrics_rx: Receiver<crate::lyrics::Lyrics>,
     notifs: NotifState,
     notif_rx: Receiver<NotifState>,
     notif_cmd: Sender<NotifCmd>,
@@ -136,6 +146,7 @@ impl NotchApp {
         let (media_tx, media_rx) = channel();
         let (media_cmd, media_cmd_rx) = channel();
         win::spawn_media(media_tx, media_cmd_rx);
+        let (lyrics_tx, lyrics_rx) = channel();
         let (notif_tx, notif_rx) = channel();
         let (notif_cmd, notif_cmd_rx) = channel();
         win::spawn_notifications(notif_tx, notif_cmd_rx);
@@ -169,6 +180,11 @@ impl NotchApp {
             thumb_key: String::new(),
             thumb_generation: 0,
             thumb_revision: 0,
+            art_tint: None,
+            lyrics: None,
+            lyrics_key: String::new(),
+            lyrics_tx,
+            lyrics_rx,
             notifs: NotifState::default(),
             notif_rx,
             notif_cmd,
@@ -253,8 +269,23 @@ impl NotchApp {
         v
     }
 
+    /// Disabled page = fully gone (user request 27 Dec): no
+    /// peek/reminder/HUD from a page turned off in Settings.
+    /// System HUDs with no page (brightness, caps/num lock,
+    /// keyboard language, mic) keep their own toggles.
+    fn peek_allowed(&self, peek: &Peek) -> bool {
+        match peek {
+            Peek::Notification { .. } => self.cfg.show_notifications,
+            Peek::Volume { .. } => self.cfg.show_music,
+            Peek::Battery { .. } => self.cfg.show_devices && self.cfg.battery_peek,
+            Peek::Water => self.cfg.show_water && self.cfg.water_enabled,
+            Peek::Timer { .. } => self.cfg.show_timer,
+            Peek::Brightness { .. } | Peek::Text { .. } => true,
+        }
+    }
+
     fn set_peek(&mut self, peek: Peek, secs: f32) {
-        if self.hidden {
+        if self.hidden || !self.peek_allowed(&peek) {
             return;
         }
         self.peek = Some((peek, Instant::now() + Duration::from_secs_f32(secs)));
@@ -281,10 +312,35 @@ impl NotchApp {
             }
             if m.thumbnail_revision != self.thumb_revision {
                 self.thumb_revision = m.thumbnail_revision;
+                self.art_tint = m.thumbnail_png.as_ref().and_then(|b| dominant_color(b));
                 self.thumb_tex = m
                     .thumbnail_png
                     .as_ref()
                     .and_then(|bytes| decode_texture_square(ctx, bytes, "media-thumb"));
+            }
+            if m.thumbnail_revision == 0 {
+                self.art_tint = None;
+            }
+            // v21 lyrics: fetch once per track when enabled.
+            let key = crate::lyrics::track_key(&m.title, &m.artist);
+            if self.cfg.show_music
+                && self.cfg.show_lyrics
+                && !m.title.is_empty()
+                && key != self.lyrics_key
+            {
+                self.lyrics_key = key;
+                self.lyrics = None;
+                crate::lyrics::spawn_fetch(
+                    self.lyrics_tx.clone(),
+                    m.title.clone(),
+                    m.artist.clone(),
+                    m.album.clone(),
+                    m.duration_secs,
+                );
+            }
+            if !self.cfg.show_lyrics || !self.cfg.show_music {
+                self.lyrics = None;
+                self.lyrics_key.clear();
             }
             self.media = m;
         }
@@ -338,6 +394,12 @@ impl NotchApp {
             self.known_notif_ids = n.items.iter().map(|i| i.id).collect();
             self.notifs_primed = true;
             self.notifs = n;
+        }
+        while let Ok(found) = self.lyrics_rx.try_recv() {
+            // Drop stale results for a previous track.
+            if found.key == self.lyrics_key {
+                self.lyrics = Some(found);
+            }
         }
         while let Ok(d) = self.devices_rx.try_recv() {
             self.devices = d;
@@ -413,11 +475,17 @@ impl NotchApp {
                 }
             }
         }
-        if self.cfg.water_enabled
-            && Instant::now() >= self.water.next_due
-            && !matches!(self.peek, Some((Peek::Water, _)))
-        {
-            self.set_peek(Peek::Water, 60.0);
+        if self.cfg.show_water && self.cfg.water_enabled {
+            if Instant::now() >= self.water.next_due
+                && !matches!(self.peek, Some((Peek::Water, _)))
+            {
+                self.set_peek(Peek::Water, 60.0);
+            }
+        } else {
+            // Page/reminder off: keep pushing the due time out
+            // so re-enabling starts a fresh interval instead of
+            // an instant reminder.
+            self.water.reset(&self.cfg);
         }
     }
 
@@ -456,6 +524,31 @@ impl NotchApp {
 /// edge. v8 relied on UV crop + fit_to_exact_size, but egui's
 /// Image keeps maintain_aspect_ratio=true by default, so a 16:9
 /// thumbnail was letterboxed inside the 64x64 box (user photo).
+/// v21 dominant album colour: average of saturated pixels,
+/// darkened toward the glass tint. None for gray/empty art.
+fn dominant_color(bytes: &[u8]) -> Option<egui::Color32> {
+    let img = image::load_from_memory(bytes).ok()?.to_rgb8();
+    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
+    for px in img.pixels().step_by(37) {
+        let (pr, pg, pb) = (px[0] as i32, px[1] as i32, px[2] as i32);
+        let sat = pr.max(pg).max(pb) - pr.min(pg).min(pb);
+        if sat > 28 {
+            r += px[0] as u64;
+            g += px[1] as u64;
+            b += px[2] as u64;
+            n += 1;
+        }
+    }
+    if n < 8 {
+        return None;
+    }
+    Some(egui::Color32::from_rgb(
+        (r / n) as u8,
+        (g / n) as u8,
+        (b / n) as u8,
+    ))
+}
+
 fn decode_texture_square(
     ctx: &egui::Context,
     bytes: &[u8],
@@ -523,8 +616,23 @@ impl eframe::App for NotchApp {
             }
         }
         self.drain_channels(ctx);
+        // Disabled Timer page: stop any running countdown/
+        // stopwatch so nothing can peek, beep or sit in the pill.
+        if !self.cfg.show_timer && self.timer.any_running() {
+            self.timer.stop_all();
+        }
+        // A peek whose page was just disabled disappears now.
+        if let Some((peek, _)) = &self.peek {
+            if !self.peek_allowed(peek) {
+                self.peek = None;
+            }
+        }
         // Timer finish: peek (Arabic, shaped in peek_ui) + beep.
-        if let Some(finished) = self.timer.tick(&self.cfg) {
+        if let Some(finished) = if self.cfg.show_timer {
+            self.timer.tick(&self.cfg)
+        } else {
+            None
+        } {
             use crate::pages::timer::TimerFinished;
             let text = match finished {
                 TimerFinished::Timer => "خلص الوقت",
@@ -534,10 +642,7 @@ impl eframe::App for NotchApp {
             if self.cfg.timer_sound {
                 win::beep();
             }
-            self.set_peek(
-                Peek::Text { icon: icons::TIMER, text: text.to_string() },
-                4.0,
-            );
+            self.set_peek(Peek::Timer { text: text.to_string() }, 4.0);
         }
         // Right-click anywhere on the notch (collapsed or
         // expanded) retracts it fully to the sliver, Notchi-style.
@@ -642,7 +747,7 @@ impl eframe::App for NotchApp {
         if hovering || self.expanded || self.peek.is_some() || self.force_open_until.is_some() {
             self.revealed = true;
             self.last_activity = Instant::now();
-        } else if self.timer.countdown_running() && !self.manual_retract {
+        } else if self.cfg.show_timer && self.timer.countdown_running() && !self.manual_retract {
             // A running countdown stays visible in the collapsed
             // pill (MM:SS) instead of auto-hiding away; a manual
             // right-click retract still wins until top-edge reveal.
@@ -818,7 +923,7 @@ impl eframe::App for NotchApp {
                 // stroke crosses the shoulder junction, so there
                 // is no seam line (the v10 flaw). Flush top edge.
                 let _ = radius;
-                draw_pill(ui.painter(), rect, r as f32, shoulder_w(self.radius.x));
+                draw_pill(ui.painter(), rect, r as f32, shoulder_w(self.radius.x), self.art_tint);
                 if show_pages || show_peek {
                     // Content fades in, dropping 6px into place.
                     let drop = (1.0 - alpha) * 6.0;
@@ -936,15 +1041,35 @@ fn pill_outline(rect: egui::Rect, radius: f32, shoulder: f32) -> Vec<egui::Pos2>
 /// Geometry check: fill is a single mesh, border points are
 /// exactly the outline points from right tip around the bottom
 /// to left tip, so no line can appear between shoulder and body.
-fn draw_pill(painter: &egui::Painter, rect: egui::Rect, radius: f32, shoulder: f32) {
+fn draw_pill(painter: &egui::Painter, rect: egui::Rect, radius: f32, shoulder: f32, art_tint: Option<egui::Color32>) {
     let outline = pill_outline(rect, radius, shoulder);
     let fill = theme::bg();
+    // v21 Glass: vertical gradient tinted by the album colour
+    // (darkened), like the wyspa screenshot where the island
+    // takes the cover's warm colour. Other styles stay solid:
+    // every vertex gets the same fill.
+    let vertex_color = |pt: egui::Pos2| -> egui::Color32 {
+        if theme::is_glass() {
+            if let Some(tint) = art_tint {
+                let t = ((pt.y - rect.min.y) / rect.height().max(1.0)).clamp(0.0, 1.0);
+                let mix = 0.42 * (1.0 - t * 0.72);
+                let l = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * mix).round() as u8;
+                return egui::Color32::from_rgba_unmultiplied(
+                    l(fill.r(), tint.r()),
+                    l(fill.g(), tint.g()),
+                    l(fill.b(), tint.b()),
+                    fill.a(),
+                );
+            }
+        }
+        fill
+    };
     let mut mesh = egui::Mesh::default();
     // Fan center safely inside the body.
     let center = egui::pos2(rect.center().x, rect.min.y + rect.height() * 0.45);
-    mesh.colored_vertex(center, fill);
+    mesh.colored_vertex(center, vertex_color(center));
     for pt in &outline {
-        mesh.colored_vertex(*pt, fill);
+        mesh.colored_vertex(*pt, vertex_color(*pt));
     }
     let n = outline.len() as u32;
     for i in 0..n {
@@ -996,7 +1121,11 @@ impl NotchApp {
         // v13: a running timer/pomodoro/stopwatch takes the pill
         // center (MM:SS, accent, timer icon at its left); the
         // clock returns when nothing runs.
-        let timer_text = self.timer.pill_text();
+        let timer_text = if self.cfg.show_timer {
+            self.timer.pill_text()
+        } else {
+            None
+        };
         let clock = timer_text
             .clone()
             .unwrap_or_else(|| win::clock_parts(&self.cfg.clock_format));
@@ -1099,7 +1228,7 @@ impl NotchApp {
         }
 
         // Right overlay: equalizer while playing, else bell count.
-        if self.media.has_session && self.media.playing {
+        if self.cfg.show_music && self.media.has_session && self.media.playing {
             let t = ctx.input(|i| i.time) as f32;
             let bars = 5;
             let bar_w = 2.2;
@@ -1119,7 +1248,7 @@ impl NotchApp {
                 painter.rect_filled(bar, 1.1, accent);
             }
             ctx.request_repaint_after(Duration::from_millis(80));
-        } else if !self.notifs.items.is_empty() {
+        } else if self.cfg.show_notifications && !self.notifs.items.is_empty() {
             let count = self.notifs.items.len().to_string();
             let count_w = painter
                 .layout_no_wrap(count.clone(), egui::FontId::proportional(11.5), accent)
@@ -1299,6 +1428,30 @@ impl NotchApp {
                     );
                 });
             }
+            Peek::Timer { text } => {
+                ui.horizontal_centered(|ui| {
+                    let shaped = crate::arabic::shape(text);
+                    let text_w = ui
+                        .painter()
+                        .layout_no_wrap(
+                            shaped.clone(),
+                            egui::FontId::proportional(14.0),
+                            theme::text(),
+                        )
+                        .size()
+                        .x;
+                    let total = 18.0 + 8.0 + text_w;
+                    ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
+                    icons::ui_icon(ui, icons::TIMER, 18.0, accent);
+                    ui.add_space(2.0);
+                    theme::label(ui,
+                        egui::RichText::new(shaped)
+                            .size(14.0)
+                            .strong()
+                            .color(theme::text()),
+                    );
+                });
+            }
             Peek::Water => {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(((ui.available_width() - 252.0) / 2.0).max(0.0));
@@ -1361,13 +1514,29 @@ impl NotchApp {
         );
         content.set_opacity(ease_t);
         match self.page {
-            Page::Music => pages::music::ui(
-                &mut content,
-                &self.media,
-                self.thumb_tex.as_ref(),
-                &self.media_cmd,
-                accent,
-            ),
+            Page::Music => {
+                // Lyrics toggle lives on the page too; keep the
+                // Settings toggle in sync via the same config.
+                let mut show_lyrics = self.cfg.show_lyrics;
+                let changed = pages::music::ui(
+                    &mut content,
+                    &self.media,
+                    self.thumb_tex.as_ref(),
+                    &self.media_cmd,
+                    accent,
+                    self.lyrics.as_ref(),
+                    &mut show_lyrics,
+                    self.art_tint,
+                );
+                if changed {
+                    self.cfg.show_lyrics = show_lyrics;
+                    if !show_lyrics {
+                        self.lyrics = None;
+                        self.lyrics_key.clear();
+                    }
+                    self.cfg.save();
+                }
+            }
             Page::Notifications => {
                 pages::notifications::ui(&mut content, &mut self.notifs, &self.notif_cmd, accent, &self.notif_icon_tex, &mut self.dismissed_notif_ids)
             }
