@@ -3,7 +3,7 @@
 All notable changes to Tiny Notch. Versions were built and tested
 iteratively on a real Windows machine.
 
-## 1.2.0
+## 1.0.0
 
 - File logger at `%APPDATA%\TinyNotch\log.txt` (256 KiB
   rotation, panic hook, no sensitive content): startup,
@@ -25,7 +25,6 @@ iteratively on a real Windows machine.
   animation speed everywhere. No new features, no layout
   changes beyond consistency.
 
-## 1.1.0
 
 - Music page redesigned after the wyspa/Ripple Island design:
   square album art centered vertically, thin transport border, title with the synced-lyrics
