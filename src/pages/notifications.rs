@@ -60,10 +60,7 @@ pub fn ui(
                             .gamma_multiply(hover),
                     );
                 }
-                let trash_col = theme::text_faint().lerp_to_gamma(
-                    egui::Color32::from_rgb(255, 99, 88),
-                    hover,
-                );
+                let trash_col = theme::text_faint().lerp_to_gamma(theme::danger_soft(), hover);
                 icons::draw(
                     ui.painter(),
                     egui::pos2(rect.min.x + 18.0, rect.center().y),
@@ -94,7 +91,13 @@ pub fn ui(
     });
     ui.add_space(6.0);
     if state.items.is_empty() {
-        theme::empty_state(ui, icons::CHECK, "All clear", "No notifications right now", accent);
+        theme::empty_state(
+            ui,
+            icons::CHECK,
+            "All clear",
+            "No notifications right now",
+            accent,
+        );
         return;
     }
     egui::ScrollArea::vertical()
@@ -111,140 +114,158 @@ pub fn ui(
                 // than the generic card (v17).
                 egui::Frame::new()
                     .fill(theme::card())
-                    .stroke(egui::Stroke::new(1.0_f32, theme::border()))
-                    .corner_radius(14.0)
+                    .stroke(egui::Stroke::new(theme::BORDER_W, theme::border()))
+                    .corner_radius(theme::RADIUS_MEDIUM)
                     .inner_margin(egui::Margin::symmetric(10, 8))
                     .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        // App icon: real logo when Windows gives one,
-                        // else initial in a tinted rounded square.
-                        // No app-name text next to it (v17).
-                        let (rect, _) =
-                            ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
-                        if let Some(tex) = icon_tex.get(&item.app) {
-                            ui.put(
-                                rect,
-                                egui::Image::new(tex)
-                                    .maintain_aspect_ratio(false)
-                                    .fit_to_exact_size(egui::vec2(36.0, 36.0))
-                                    .corner_radius(10.0),
-                            );
-                        } else {
-                            ui.painter().rect_filled(rect, 10.0, accent.gamma_multiply(0.20));
-                            let initial = item.app.chars().next().unwrap_or('?')
-                                .to_uppercase().to_string();
-                            ui.painter().text(
-                                rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                initial,
-                                egui::FontId::proportional(16.0),
-                                accent,
-                            );
-                        }
-                        // Text column: title, then small ONE-line
-                        // preview (ellipsis, never wraps).
-                        let rail_w = 46.0;
-                        let text_w = (ui.available_width() - rail_w - 8.0).max(80.0);
-                        ui.vertical(|ui| {
-                            ui.set_width(text_w);
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            let (title, body) = if item.title.is_empty() {
-                                (item.body.as_str(), "")
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            // App icon: real logo when Windows gives one,
+                            // else initial in a tinted rounded square.
+                            // No app-name text next to it (v17).
+                            let (rect, _) = ui
+                                .allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+                            if let Some(tex) = icon_tex.get(&item.app) {
+                                ui.put(
+                                    rect,
+                                    egui::Image::new(tex)
+                                        .maintain_aspect_ratio(false)
+                                        .fit_to_exact_size(egui::vec2(36.0, 36.0))
+                                        .corner_radius(theme::RADIUS_SMALL),
+                                );
                             } else {
-                                (item.title.as_str(), item.body.as_str())
-                            };
-                            if !title.is_empty() {
-                                theme::one_line(
-                                    ui,
-                                    egui::RichText::new(crate::arabic::shape(
-                                        &theme::preview_line(title),
-                                    ))
-                                    .size(13.0)
-                                    .strong()
-                                    .color(theme::text()),
-                                    text_w,
+                                ui.painter()
+                                    .rect_filled(rect, 10.0, accent.gamma_multiply(0.20));
+                                let initial = item
+                                    .app
+                                    .chars()
+                                    .next()
+                                    .unwrap_or('?')
+                                    .to_uppercase()
+                                    .to_string();
+                                ui.painter().text(
+                                    rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    initial,
+                                    egui::FontId::proportional(16.0),
+                                    accent,
                                 );
                             }
-                            if !body.is_empty() {
-                                preview_paragraph(ui, body, text_w);
-                            }
-                        });
-                        // Right rail: trash far right, aligned
-                        // with the title row (same 18px height as
-                        // the one-line title, so its center sits
-                        // on the title's center), sent time
-                        // directly under it (v17 fix). Hover
-                        // turns the glyph red over a soft red disc.
-                        ui.vertical(|ui| {
-                            ui.set_width(rail_w);
-                            ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Min),
-                                |ui| {
-                                    let (rect, resp) = ui.allocate_exact_size(
-                                        egui::vec2(34.0, 22.0),
-                                        egui::Sense::click(),
-                                    );
-                                    trash_rect = rect;
-                                    let _ = theme::pointer(resp.clone());
-                                    let pointer_in_trash = ui.ctx().input(|i| {
-                                        i.pointer.hover_pos().map(|p| rect.expand(3.0).contains(p)).unwrap_or(false)
-                                    });
-                                    let hover = ui.ctx().animate_bool(
-                                        resp.id.with("h"),
-                                        pointer_in_trash,
-                                    );
-                                    if hover > 0.01 {
-                                        ui.painter().circle_filled(
-                                            rect.center(),
-                                            11.0,
-                                            egui::Color32::from_rgba_unmultiplied(255, 69, 58, 56)
-                                                .gamma_multiply(hover),
-                                        );
-                                    }
-                                    icons::draw(
-                                        ui.painter(),
-                                        rect.center(),
-                                        icons::TRASH,
-                                        14.0,
-                                        theme::text_dim().lerp_to_gamma(
-                                            egui::Color32::from_rgb(255, 69, 58),
-                                            hover,
-                                        ),
-                                    );
-                                    if resp.clicked() {
-                                        dismiss_id = Some(item.id);
-                                    }
-                                },
-                            );
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Min),
-                                |ui| {
-                                    theme::label(
+                            // Text column: title, then small ONE-line
+                            // preview (ellipsis, never wraps).
+                            let rail_w = 46.0;
+                            let text_w = (ui.available_width() - rail_w - 8.0).max(80.0);
+                            ui.vertical(|ui| {
+                                ui.set_width(text_w);
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                let (title, body) = if item.title.is_empty() {
+                                    (item.body.as_str(), "")
+                                } else {
+                                    (item.title.as_str(), item.body.as_str())
+                                };
+                                if !title.is_empty() {
+                                    theme::one_line(
                                         ui,
-                                        egui::RichText::new(&item.time_hhmm)
-                                            .size(10.5)
-                                            .color(theme::text_faint()),
+                                        egui::RichText::new(crate::arabic::shape(
+                                            &theme::preview_line(title),
+                                        ))
+                                        .size(13.0)
+                                        .strong()
+                                        .color(theme::text()),
+                                        text_w,
                                     );
-                                },
-                            );
+                                }
+                                if !body.is_empty() {
+                                    preview_paragraph(ui, body, text_w);
+                                }
+                            });
+                            // Right rail: trash far right, aligned
+                            // with the title row (same 18px height as
+                            // the one-line title, so its center sits
+                            // on the title's center), sent time
+                            // directly under it (v17 fix). Hover
+                            // turns the glyph red over a soft red disc.
+                            ui.vertical(|ui| {
+                                ui.set_width(rail_w);
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Min),
+                                    |ui| {
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(34.0, 22.0),
+                                            egui::Sense::click(),
+                                        );
+                                        trash_rect = rect;
+                                        let _ = theme::pointer(resp.clone());
+                                        let pointer_in_trash = ui.ctx().input(|i| {
+                                            i.pointer
+                                                .hover_pos()
+                                                .map(|p| rect.expand(3.0).contains(p))
+                                                .unwrap_or(false)
+                                        });
+                                        let hover = ui
+                                            .ctx()
+                                            .animate_bool(resp.id.with("h"), pointer_in_trash);
+                                        if hover > 0.01 {
+                                            ui.painter().circle_filled(
+                                                rect.center(),
+                                                11.0,
+                                                egui::Color32::from_rgba_unmultiplied(
+                                                    255, 69, 58, 56,
+                                                )
+                                                .gamma_multiply(hover),
+                                            );
+                                        }
+                                        icons::draw(
+                                            ui.painter(),
+                                            rect.center(),
+                                            icons::TRASH,
+                                            14.0,
+                                            theme::text_dim().lerp_to_gamma(theme::danger(), hover),
+                                        );
+                                        if resp.clicked() {
+                                            dismiss_id = Some(item.id);
+                                        }
+                                    },
+                                );
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Min),
+                                    |ui| {
+                                        theme::label(
+                                            ui,
+                                            egui::RichText::new(&item.time_hhmm)
+                                                .size(10.5)
+                                                .color(theme::text_faint()),
+                                        );
+                                    },
+                                );
+                            });
                         });
                     });
-                });
                 // Click card (not trash) opens its app.
-                let card_rect = egui::Rect::from_min_max(card_start, egui::pos2(ui.max_rect().max.x, ui.cursor().min.y));
-                let card_resp = ui.interact(card_rect, ui.id().with(("notif-card", item.id)), egui::Sense::click());
+                let card_rect = egui::Rect::from_min_max(
+                    card_start,
+                    egui::pos2(ui.max_rect().max.x, ui.cursor().min.y),
+                );
+                let card_resp = ui.interact(
+                    card_rect,
+                    ui.id().with(("notif-card", item.id)),
+                    egui::Sense::click(),
+                );
                 let card_resp = theme::pointer(card_resp);
                 if card_resp.clicked() {
-                    let pos = card_resp.interact_pointer_pos().unwrap_or(card_rect.center());
+                    let pos = card_resp
+                        .interact_pointer_pos()
+                        .unwrap_or(card_rect.center());
                     // v18: ONE interact routes the click. The old
                     // code registered this card overlay AFTER the
                     // trash button, so egui gave the click to the
                     // card and the trash never fired.
                     match click_action(pos, trash_rect) {
                         ClickAction::Dismiss => dismiss_id = Some(item.id),
-                        ClickAction::Open => open_item = Some((item.app_id.clone(), item.app.clone())),
+                        ClickAction::Open => {
+                            open_item = Some((item.app_id.clone(), item.app.clone()))
+                        }
                     }
                 }
                 ui.add_space(6.0);
@@ -283,9 +304,16 @@ fn preview_paragraph(ui: &mut egui::Ui, body: &str, width: f32) {
 }
 
 #[derive(Debug, PartialEq)]
-enum ClickAction { Dismiss, Open }
+enum ClickAction {
+    Dismiss,
+    Open,
+}
 fn click_action(pos: egui::Pos2, trash_rect: egui::Rect) -> ClickAction {
-    if trash_rect.expand(5.0).contains(pos) { ClickAction::Dismiss } else { ClickAction::Open }
+    if trash_rect.expand(5.0).contains(pos) {
+        ClickAction::Dismiss
+    } else {
+        ClickAction::Open
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -294,6 +322,9 @@ mod tests {
     fn trash_click_dismisses_card_click_opens() {
         let trash = egui::Rect::from_min_size(egui::pos2(360.0, 10.0), egui::vec2(34.0, 22.0));
         assert_eq!(click_action(trash.center(), trash), ClickAction::Dismiss);
-        assert_eq!(click_action(egui::pos2(100.0, 20.0), trash), ClickAction::Open);
+        assert_eq!(
+            click_action(egui::pos2(100.0, 20.0), trash),
+            ClickAction::Open
+        );
     }
 }
