@@ -1,8 +1,8 @@
-name: Build Tiny Notch
+name: Build Brim
 
 on:
   push:
-    branches: [main]
+    branches: ["**"]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -49,6 +49,12 @@ jobs:
           "$RUNNER_TEMP/llvm-mingw/bin/x86_64-w64-mingw32-clang" --version
           "$RUNNER_TEMP/llvm-mingw/bin/x86_64-w64-mingw32-windres" --version
 
+      - name: Format and lint
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all --check
+          cargo clippy --target x86_64-pc-windows-gnu --bin tiny-notch
+
       - name: Build app (release)
         run: cargo build --release --locked --target x86_64-pc-windows-gnu --bin tiny-notch
 
@@ -56,6 +62,16 @@ jobs:
         env:
           TINY_NOTCH_EXE: ${{ github.workspace }}/target/x86_64-pc-windows-gnu/release/tiny-notch.exe
         run: cargo build --release --locked --target x86_64-pc-windows-gnu --bin tiny-notch-setup
+
+      # A stray non-system DLL (libunwind.dll) once broke a release.
+      - name: Check DLL imports
+        run: |
+          for exe in target/x86_64-pc-windows-gnu/release/tiny-notch*.exe; do
+            if x86_64-w64-mingw32-objdump -p "$exe" | grep -iE 'DLL Name: (libunwind|libgcc|libwinpthread|libc\+\+)'; then
+              echo "::error::$exe needs a DLL that Windows does not ship"
+              exit 1
+            fi
+          done
 
       - name: Package zip
         run: |
@@ -68,7 +84,7 @@ jobs:
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tiny-notch-windows
+          name: brim-windows
           path: tiny-notch-windows.zip
 
       - name: Publish release (tags only)
@@ -77,3 +93,13 @@ jobs:
         with:
           files: tiny-notch-windows.zip
           generate_release_notes: true
+
+  test-windows:
+    # Unit tests only run on Windows. Advisory until the first green
+    # run, so a runner linking problem cannot block the release build.
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked --bin tiny-notch
