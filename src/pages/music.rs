@@ -73,8 +73,8 @@ pub fn ui(
     // (user 27 Dec 22:29 — not a rectangle). Side keeps the
     // left column width from the approved preview so the
     // right column keeps its room.
-    let cards_h = 52.0;
-    let art_side = (area.height() * 0.62)
+    let cards_h = 48.0;
+    let art_side = (area.height() * 0.74)
         .min(area.width() * 0.34)
         .min(area.height());
     let art_w = art_side;
@@ -181,9 +181,15 @@ pub fn ui(
         );
     }
     // Normal seek bar + times, pinned above transport.
+    // Clear breathing gap under the artist line (user screenshot
+    // 28 Dec: bar was stuck directly under "Lege-Cy"). The
+    // taller art block above gives this room without breaking
+    // art/right-column top+bottom alignment.
     if media.duration_secs > 1.0 {
+        let artist_bottom = y + theme::TYPE_CAPTION + 6.0;
+        let seek_y = (cards_y - 42.0).max(artist_bottom + 14.0);
         let seek_rect =
-            egui::Rect::from_min_size(egui::pos2(text_x, cards_y - 40.0), egui::vec2(text_w, 18.0));
+            egui::Rect::from_min_size(egui::pos2(text_x, seek_y), egui::vec2(text_w, 18.0));
         seek_bar(ui, seek_rect, media, live_pos, cmd, accent);
         let times_y = cards_y - 16.0;
         let font = egui::FontId::proportional(theme::TYPE_FAINT);
@@ -476,12 +482,21 @@ fn transport_button(
         .animate_bool(resp.id.with("p"), resp.is_pointer_button_down_on());
     let scale = 1.0 + hover * 0.08 - press * 0.08;
     let center = rect.center();
-    // v21: glyphs sit directly in the glass card like the
-    // screenshot; hover shows a soft circle behind the glyph.
-    if hover > 0.01 {
+    // No border/card around transport (user 28 Dec). Play is a
+    // filled white circle with dark glyph (Spotify style);
+    // prev/next are plain glyphs with a soft hover circle.
+    if primary {
+        let r = (22.0 + hover * 1.5 - press * 1.5) * scale;
+        ui.painter().circle_filled(
+            center + egui::vec2(0.0, 2.0),
+            r,
+            egui::Color32::from_black_alpha(45),
+        );
+        ui.painter().circle_filled(center, r, egui::Color32::WHITE);
+    } else if hover > 0.01 {
         ui.painter().circle_filled(
             center,
-            21.0 - press * 1.5,
+            20.0 - press * 1.5,
             theme::card_hover().gamma_multiply(hover),
         );
     }
@@ -492,13 +507,20 @@ fn transport_button(
             egui::Stroke::new(1.5_f32, accent.gamma_multiply(0.85)),
         );
     }
-    let size = if primary { 27.0 } else { 23.0 } * scale;
-    let color = if primary && hover > 0.5 {
-        accent
-    } else {
+    let size = if primary { 20.0 } else { 22.0 } * scale;
+    let color = if primary {
+        egui::Color32::from_rgb(18, 18, 20)
+    } else if hover > 0.5 {
         theme::text()
+    } else {
+        theme::text().gamma_multiply(0.88)
     };
-    draw_glyph(ui.painter(), center, glyph, size, color);
+    let glyph_center = if primary && glyph == icons::PLAY {
+        center + egui::vec2(1.5, 0.0)
+    } else {
+        center
+    };
+    draw_glyph(ui.painter(), glyph_center, glyph, size, color);
     resp.clicked()
 }
 
