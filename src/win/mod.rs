@@ -8,6 +8,8 @@ use crate::state::*;
 use std::sync::mpsc::{Receiver, Sender};
 
 #[cfg(windows)]
+mod clipboard;
+#[cfg(windows)]
 mod common;
 #[cfg(windows)]
 mod devices;
@@ -24,6 +26,8 @@ mod tray;
 #[cfg(windows)]
 mod window;
 
+#[cfg(windows)]
+pub use clipboard::*;
 #[cfg(windows)]
 pub use devices::*;
 #[cfg(windows)]
@@ -77,6 +81,7 @@ mod imp {
     pub fn start_with_windows_enabled() -> bool {
         false
     }
+    pub fn spawn_clipboard(_: Sender<ClipState>, _: Receiver<ClipCmd>) {}
     pub fn spawn_media(_: Sender<MediaState>, _: Receiver<MediaCmd>) {}
     pub fn spawn_notifications(_: Sender<NotifState>, _: Receiver<NotifCmd>) {}
     pub fn spawn_devices(_: Sender<Vec<DeviceItem>>, _: Receiver<DeviceCmd>) {}

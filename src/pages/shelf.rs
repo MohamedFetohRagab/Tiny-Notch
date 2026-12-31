@@ -215,8 +215,10 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
     if shelf.items.is_empty() {
         // v18: soft surface, NO bordered/dashed box. Big vault
         // icon in an accent disc, one quiet line under it.
+        // 31 Dec 2026: the drop box fills the whole remaining
+        // page area instead of a fixed 118px-tall box.
         let (rect, _) = ui.allocate_exact_size(
-            egui::vec2(ui.available_width(), 118.0),
+            egui::vec2(ui.available_width(), ui.available_height().max(118.0)),
             egui::Sense::hover(),
         );
         let fill = if hovering_files {
@@ -270,141 +272,180 @@ pub fn ui(ui: &mut egui::Ui, shelf: &mut ShelfState, accent: egui::Color32) {
     // not a stacked list. Each tile: file icon, name, size,
     // X at the tile corner removes it from the shelf. Drag a
     // tile out to copy it anywhere (OLE CF_HDROP).
+    // 31 Dec 2026: same full-area drop surface behind the grid,
+    // so the shelf box fills its whole page area with items too.
+    let area = ui.available_rect_before_wrap();
+    theme::surface(
+        ui.painter(),
+        area,
+        20.0,
+        if hovering_files {
+            accent.gamma_multiply(0.15)
+        } else {
+            theme::card()
+        },
+        if hovering_files { 1.0 } else { 0.0 },
+        0.0,
+    );
+    if hovering_files {
+        ui.painter().rect_stroke(
+            area,
+            20.0,
+            egui::Stroke::new(theme::BORDER_W, accent.gamma_multiply(0.6)),
+            egui::StrokeKind::Inside,
+        );
+    }
     let mut remove: Option<usize> = None;
     egui::ScrollArea::vertical()
         .max_height(ui.available_height())
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            ui.set_width(ui.available_width() - 6.0);
-            let tile_w = 92.0;
-            let tile_h = 96.0;
-            let gap = 10.0;
-            let per_row = (((ui.available_width() + gap) / (tile_w + gap)).floor() as usize).max(1);
-            for (row_i, chunk) in shelf.items.clone().chunks(per_row).enumerate() {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = gap;
-                    for (col_i, item) in chunk.iter().enumerate() {
-                        let idx = row_i * per_row + col_i;
-                        let (rect, resp) =
-                            ui.allocate_exact_size(egui::vec2(tile_w, tile_h), egui::Sense::drag());
-                        let resp = theme::pointer(resp);
-                        let (hover, press) = theme::interaction(ui, &resp);
-                        let drag = if resp.dragged() { 1.0 } else { 0.0 };
-                        theme::surface(
-                            ui.painter(),
-                            rect,
-                            theme::RADIUS_LARGE,
-                            theme::card()
-                                .lerp_to_gamma(theme::card_hover(), (hover + drag).min(1.0)),
-                            hover,
-                            press,
-                        );
-                        if resp.drag_started() {
-                            crate::win::start_file_drag(&item.stored);
-                        }
-                        // File icon in a tinted rounded square.
-                        let av = egui::Rect::from_center_size(
-                            egui::pos2(rect.center().x, rect.min.y + 30.0),
-                            egui::vec2(44.0, 44.0),
-                        );
-                        theme::surface(
-                            ui.painter(),
-                            av,
-                            13.0,
-                            accent.gamma_multiply(0.16),
-                            0.0,
-                            0.0,
-                        );
-                        let ext = item
-                            .name
-                            .rsplit('.')
-                            .next()
-                            .unwrap_or("")
-                            .chars()
-                            .take(4)
-                            .collect::<String>()
-                            .to_uppercase();
-                        let ext = if ext.is_empty() || ext == item.name.to_uppercase() {
-                            "FILE".to_string()
-                        } else {
-                            ext
-                        };
-                        ui.painter().text(
-                            av.center(),
-                            egui::Align2::CENTER_CENTER,
-                            ext,
-                            egui::FontId::proportional(theme::TYPE_DIM),
-                            accent,
-                        );
-                        // Name (one cropped line) + size under it.
-                        let mut name_ui = ui.new_child(
-                            egui::UiBuilder::new()
-                                .max_rect(egui::Rect::from_min_size(
-                                    egui::pos2(rect.min.x + 5.0, rect.min.y + 58.0),
-                                    egui::vec2(tile_w - 10.0, 18.0),
-                                ))
-                                .layout(egui::Layout::top_down(egui::Align::Center)),
-                        );
-                        theme::one_line(
-                            &mut name_ui,
-                            egui::RichText::new(crate::arabic::shape(&item.name))
-                                .size(theme::TYPE_CAPTION)
-                                .strong()
-                                .color(theme::text()),
-                            tile_w - 10.0,
-                        );
-                        ui.painter().text(
-                            egui::pos2(rect.center().x, rect.min.y + 82.0),
-                            egui::Align2::CENTER_CENTER,
-                            fmt_size(item.size),
-                            egui::FontId::proportional(theme::TYPE_SECTION),
-                            theme::text_faint(),
-                        );
-                        // X on the tile corner: remove from shelf.
-                        // v15 final polish: always-visible clean
-                        // circular button (dark disc + light rim +
-                        // crisp white X), grows and fills red on
-                        // hover, pointer cursor — unmistakable.
-                        let x_rect = egui::Rect::from_center_size(
-                            egui::pos2(rect.max.x - 13.0, rect.min.y + 13.0),
-                            egui::vec2(22.0, 22.0),
-                        );
-                        let x_resp = ui.interact(x_rect, resp.id.with("x"), egui::Sense::click());
-                        let x_resp = theme::pointer(x_resp);
-                        let x_hover = ui.ctx().animate_bool(resp.id.with("xh"), x_resp.hovered());
-                        let x_press = ui
-                            .ctx()
-                            .animate_bool(resp.id.with("xp"), x_resp.is_pointer_button_down_on());
-                        let radius = 9.0 + x_hover * 2.0 - x_press * 1.0;
-                        let disc = egui::Color32::from_rgba_unmultiplied(
-                            (38.0 + x_hover * (255.0 - 38.0)) as u8,
-                            (38.0 + x_hover * (69.0 - 38.0)) as u8,
-                            (42.0 + x_hover * (58.0 - 42.0)) as u8,
-                            235,
-                        );
-                        ui.painter().circle_filled(x_rect.center(), radius, disc);
-                        ui.painter().circle_stroke(
-                            x_rect.center(),
-                            radius,
-                            egui::Stroke::new(
-                                1.0_f32,
-                                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70),
-                            ),
-                        );
-                        icons::draw(
-                            ui.painter(),
-                            x_rect.center(),
-                            icons::CLOSE,
-                            10.5,
-                            egui::Color32::WHITE,
-                        );
-                        if x_resp.clicked() {
-                            remove = Some(idx);
-                        }
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.add_space(10.0);
+                ui.vertical(|ui| {
+                    ui.set_width(ui.available_width() - 16.0);
+                    let tile_w = 92.0;
+                    let tile_h = 96.0;
+                    let gap = 10.0;
+                    let per_row =
+                        (((ui.available_width() + gap) / (tile_w + gap)).floor() as usize).max(1);
+                    for (row_i, chunk) in shelf.items.clone().chunks(per_row).enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = gap;
+                            for (col_i, item) in chunk.iter().enumerate() {
+                                let idx = row_i * per_row + col_i;
+                                let (rect, resp) = ui.allocate_exact_size(
+                                    egui::vec2(tile_w, tile_h),
+                                    egui::Sense::drag(),
+                                );
+                                let resp = theme::pointer(resp);
+                                let (hover, press) = theme::interaction(ui, &resp);
+                                let drag = if resp.dragged() { 1.0 } else { 0.0 };
+                                theme::surface(
+                                    ui.painter(),
+                                    rect,
+                                    theme::RADIUS_LARGE,
+                                    // Tiles sit on the full-area card surface
+                                    // now, so they use the lighter hover tone.
+                                    theme::card_hover().lerp_to_gamma(
+                                        accent.gamma_multiply(0.22),
+                                        (hover + drag).min(1.0),
+                                    ),
+                                    hover,
+                                    press,
+                                );
+                                if resp.drag_started() {
+                                    crate::win::start_file_drag(&item.stored);
+                                }
+                                // File icon in a tinted rounded square.
+                                let av = egui::Rect::from_center_size(
+                                    egui::pos2(rect.center().x, rect.min.y + 30.0),
+                                    egui::vec2(44.0, 44.0),
+                                );
+                                theme::surface(
+                                    ui.painter(),
+                                    av,
+                                    13.0,
+                                    accent.gamma_multiply(0.16),
+                                    0.0,
+                                    0.0,
+                                );
+                                let ext = item
+                                    .name
+                                    .rsplit('.')
+                                    .next()
+                                    .unwrap_or("")
+                                    .chars()
+                                    .take(4)
+                                    .collect::<String>()
+                                    .to_uppercase();
+                                let ext = if ext.is_empty() || ext == item.name.to_uppercase() {
+                                    "FILE".to_string()
+                                } else {
+                                    ext
+                                };
+                                ui.painter().text(
+                                    av.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    ext,
+                                    egui::FontId::proportional(theme::TYPE_DIM),
+                                    accent,
+                                );
+                                // Name (one cropped line) + size under it.
+                                let mut name_ui = ui.new_child(
+                                    egui::UiBuilder::new()
+                                        .max_rect(egui::Rect::from_min_size(
+                                            egui::pos2(rect.min.x + 5.0, rect.min.y + 58.0),
+                                            egui::vec2(tile_w - 10.0, 18.0),
+                                        ))
+                                        .layout(egui::Layout::top_down(egui::Align::Center)),
+                                );
+                                theme::one_line(
+                                    &mut name_ui,
+                                    egui::RichText::new(crate::arabic::shape(&item.name))
+                                        .size(theme::TYPE_CAPTION)
+                                        .strong()
+                                        .color(theme::text()),
+                                    tile_w - 10.0,
+                                );
+                                ui.painter().text(
+                                    egui::pos2(rect.center().x, rect.min.y + 82.0),
+                                    egui::Align2::CENTER_CENTER,
+                                    fmt_size(item.size),
+                                    egui::FontId::proportional(theme::TYPE_SECTION),
+                                    theme::text_faint(),
+                                );
+                                // X on the tile corner: remove from shelf.
+                                // v15 final polish: always-visible clean
+                                // circular button (dark disc + light rim +
+                                // crisp white X), grows and fills red on
+                                // hover, pointer cursor — unmistakable.
+                                let x_rect = egui::Rect::from_center_size(
+                                    egui::pos2(rect.max.x - 13.0, rect.min.y + 13.0),
+                                    egui::vec2(22.0, 22.0),
+                                );
+                                let x_resp =
+                                    ui.interact(x_rect, resp.id.with("x"), egui::Sense::click());
+                                let x_resp = theme::pointer(x_resp);
+                                let x_hover =
+                                    ui.ctx().animate_bool(resp.id.with("xh"), x_resp.hovered());
+                                let x_press = ui.ctx().animate_bool(
+                                    resp.id.with("xp"),
+                                    x_resp.is_pointer_button_down_on(),
+                                );
+                                let radius = 9.0 + x_hover * 2.0 - x_press * 1.0;
+                                let disc = egui::Color32::from_rgba_unmultiplied(
+                                    (38.0 + x_hover * (255.0 - 38.0)) as u8,
+                                    (38.0 + x_hover * (69.0 - 38.0)) as u8,
+                                    (42.0 + x_hover * (58.0 - 42.0)) as u8,
+                                    235,
+                                );
+                                ui.painter().circle_filled(x_rect.center(), radius, disc);
+                                ui.painter().circle_stroke(
+                                    x_rect.center(),
+                                    radius,
+                                    egui::Stroke::new(
+                                        1.0_f32,
+                                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 70),
+                                    ),
+                                );
+                                icons::draw(
+                                    ui.painter(),
+                                    x_rect.center(),
+                                    icons::CLOSE,
+                                    10.5,
+                                    egui::Color32::WHITE,
+                                );
+                                if x_resp.clicked() {
+                                    remove = Some(idx);
+                                }
+                            }
+                        });
+                        ui.add_space(theme::SPACE_SM + 2.0);
                     }
                 });
-                ui.add_space(theme::SPACE_SM + 2.0);
-            }
+            });
         });
     if let Some(idx) = remove {
         shelf.remove(idx);

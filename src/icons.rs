@@ -42,6 +42,8 @@ pub const BOX: Icon = data::BOX;
 pub const PLUS: Icon = data::PLUS;
 pub const SAFE: Icon = data::SAFE;
 pub const SEARCH: Icon = data::SEARCH;
+pub const CLIPBOARD: Icon = data::CLIPBOARD;
+pub const PIN: Icon = data::PIN;
 
 /// Battery icon matching charge state.
 pub fn battery(percent: Option<u8>, charging: bool) -> Icon {

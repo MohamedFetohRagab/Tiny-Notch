@@ -12,6 +12,8 @@ pub struct Config {
     pub show_timer: bool,
     pub show_shortcuts: bool,
     pub show_shelf: bool,
+    #[serde(default = "default_true")]
+    pub show_clipboard: bool,
     /// v15 whole-notch style: classic|acrylic|glass|midnight|light|sunset
     pub style: String,
     /// v15 user-chosen program paths for Shortcuts page.
@@ -64,6 +66,10 @@ pub struct Config {
     pub clock_format: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -75,6 +81,7 @@ impl Default for Config {
             show_timer: true,
             show_shortcuts: true,
             show_shelf: true,
+            show_clipboard: true,
             style: "classic".to_string(),
             shortcuts: Vec::new(),
             timer_minutes: 25,
@@ -121,6 +128,116 @@ pub fn config_dir() -> PathBuf {
 
 pub fn config_path() -> PathBuf {
     config_dir().join("tiny-notch.json")
+}
+
+/// Pen overlay state remembered across opens AND app restarts
+/// (31 Dec 2026 user request: reopening the pen keeps the last
+/// color). Kept in its own small file beside the config, not in
+/// `Config`: the overlay runs on its own thread while the app
+/// holds `Config` in memory, so writing the main config from the
+/// overlay could be clobbered by (or clobber) a Settings save.
+/// Same atomic temp-file + rename save as `Config::save`.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PenState {
+    /// Index into the overlay palette; 0 = clear red (220,38,38),
+    /// the first-run default.
+    pub color: usize,
+    pub width: f32,
+    pub eraser_size: f32,
+}
+
+impl Default for PenState {
+    fn default() -> Self {
+        Self {
+            color: 0,
+            width: 4.0,
+            eraser_size: 100.0,
+        }
+    }
+}
+
+impl PenState {
+    fn path() -> PathBuf {
+        config_dir().join("pen-state.json")
+    }
+    pub fn load() -> Self {
+        let mut state: Self = std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        state.width = state.width.clamp(1.0, 16.0);
+        state.eraser_size = state.eraser_size.clamp(20.0, 200.0);
+        state
+    }
+    pub fn save(&self) {
+        if let Err(e) = self.save_inner() {
+            crate::log::error(&format!("pen state save failed: {e}"));
+        }
+    }
+    fn save_inner(&self) -> std::io::Result<()> {
+        let path = Self::path();
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = serde_json::to_string_pretty(self)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        let tmp = path.with_extension("json.tmp");
+        {
+            use std::io::Write;
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(text.as_bytes())?;
+            f.sync_all()?;
+        }
+        std::fs::rename(&tmp, &path)
+    }
+}
+
+/// Brim-local clipboard pins (31 Dec 2026): keys of pinned
+/// history items ("<windows-id>:<content-hash>"), kept in
+/// their own file like PenState. Windows' own Win+V pin state
+/// is NOT exposed by the history API and is deliberately not
+/// touched — the user asked for Brim's pin to be its own,
+/// while the items themselves stay in sync with Windows.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipboardPins {
+    pub keys: Vec<String>,
+}
+
+impl ClipboardPins {
+    fn path() -> PathBuf {
+        config_dir().join("clipboard-pins.json")
+    }
+    pub fn load() -> Self {
+        let mut pins: Self = std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        pins.keys.truncate(50);
+        pins
+    }
+    pub fn save(&self) {
+        let path = Self::path();
+        let write = (|| -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let text = serde_json::to_string_pretty(self)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            let tmp = path.with_extension("json.tmp");
+            {
+                use std::io::Write;
+                let mut f = std::fs::File::create(&tmp)?;
+                f.write_all(text.as_bytes())?;
+                f.sync_all()?;
+            }
+            std::fs::rename(&tmp, &path)
+        })();
+        if let Err(e) = write {
+            crate::log::error(&format!("clipboard pins save failed: {e}"));
+        }
+    }
 }
 
 /// Where the uploaded idle GIF lives (copied into app data so
@@ -284,6 +401,28 @@ mod tests {
         let text = serde_json::to_string_pretty(&cfg).unwrap();
         let back: Config = serde_json::from_str(&text).unwrap();
         assert_eq!(back.style, "glass");
+    }
+    #[test]
+    fn pen_state_defaults_and_roundtrip() {
+        // First run: clear red (palette index 0), width 4, eraser 100.
+        let d = PenState::default();
+        assert_eq!(d.color, 0);
+        assert_eq!(d.width, 4.0);
+        assert_eq!(d.eraser_size, 100.0);
+        let state = PenState {
+            color: 1,
+            width: 7.0,
+            eraser_size: 60.0,
+        };
+        let text = serde_json::to_string_pretty(&state).unwrap();
+        let back: PenState = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.color, 1);
+        assert_eq!(back.width, 7.0);
+        assert_eq!(back.eraser_size, 60.0);
+        // Partial/old file fills the rest from defaults.
+        let partial: PenState = serde_json::from_str(r#"{"color":3}"#).unwrap();
+        assert_eq!(partial.color, 3);
+        assert_eq!(partial.width, 4.0);
     }
     #[test]
     fn old_config_without_explicit_flag_parses() {

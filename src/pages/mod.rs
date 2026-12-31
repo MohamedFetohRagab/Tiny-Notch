@@ -1,3 +1,4 @@
+pub mod clipboard;
 pub mod devices;
 pub mod music;
 pub mod notifications;
@@ -18,6 +19,7 @@ pub enum Page {
     Water,
     Shortcuts,
     Shelf,
+    Clipboard,
     Settings,
 }
 
@@ -32,6 +34,7 @@ impl Page {
             Page::Water => "Water",
             Page::Shortcuts => "Apps",
             Page::Shelf => "Shelf",
+            Page::Clipboard => "Clipboard",
             Page::Settings => "Settings",
         }
     }
@@ -45,6 +48,7 @@ impl Page {
             Page::Water => crate::icons::DROP,
             Page::Shortcuts => crate::icons::GRID,
             Page::Shelf => crate::icons::SAFE,
+            Page::Clipboard => crate::icons::CLIPBOARD,
             Page::Settings => crate::icons::SETTINGS,
         }
     }

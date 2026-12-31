@@ -13,8 +13,10 @@
 //!   receive mouse input, unlike alpha = 0)
 //! - strokes are rasterized into a 32bpp DIB section, presented
 //!   with UpdateLayeredWindow (per-pixel alpha)
-//! - toolbar sits below the notch (y offset) inside the same
-//!   window, hit-tested manually, so colors always switch
+//! - toolbar is a vertical column on the right edge of the
+//!   screen (user request 31 Dec 2026, replacing the old
+//!   top-center horizontal bar), inside the same window,
+//!   hit-tested manually, so colors always switch
 //! - Esc or the Close button exits; right-drag erases
 
 #[cfg(not(windows))]
@@ -25,7 +27,7 @@ pub use imp::open;
 
 #[cfg(windows)]
 mod imp {
-    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use windows::core::*;
     use windows::Win32::Foundation::*;
     use windows::Win32::Graphics::Gdi::*;
@@ -33,10 +35,25 @@ mod imp {
     use windows::Win32::UI::WindowsAndMessaging::*;
 
     static PEN_OPEN: AtomicBool = AtomicBool::new(false);
-    /// Remembered tool sizes across overlay opens (v16): pen and
-    /// eraser sizes are separate; eraser starts at 100px diameter.
-    static PEN_WIDTH_BITS: AtomicU32 = AtomicU32::new(4.0f32.to_bits());
-    static ERASER_SIZE_BITS: AtomicU32 = AtomicU32::new(100.0f32.to_bits());
+    /// Set when the toolbar magnifier icon is clicked: the pen
+    /// overlay closes first, then the lens opens (31 Dec 2026,
+    /// user: magnifier lives in the pen column, not as its own
+    /// page/button). Two overlays must never be up together —
+    /// both claim Esc/right-click, and the pen window would
+    /// swallow the clicks the click-through lens relies on.
+    static OPEN_LENS_AFTER_CLOSE: AtomicBool = AtomicBool::new(false);
+    /// Last color + tool sizes persist across overlay opens and
+    /// app restarts via config::PenState (pen-state.json, atomic
+    /// save). Eraser mode itself is NOT restored: reopening the
+    /// pen starts drawing in the remembered color.
+    fn save_state(pen: &Pen) {
+        crate::config::PenState {
+            color: pen.color,
+            width: pen.width,
+            eraser_size: pen.eraser_size,
+        }
+        .save();
+    }
 
     const COLORS: [(u8, u8, u8); 6] = [
         (220, 38, 38), // clear normal red first (user 28 Dec), not pink
@@ -52,6 +69,7 @@ mod imp {
         Color(usize),
         Thinner,
         Thicker,
+        Magnifier,
         Eraser,
         Clear,
         Close,
@@ -147,15 +165,25 @@ mod imp {
         let old_bitmap = SelectObject(dc, bitmap.into());
         let _ = ReleaseDC(None, screen_dc);
 
-        let toolbar_w = (612.0 * scale) as i32;
-        let toolbar_h = (52.0 * scale) as i32;
+        // Vertical toolbar on the right edge, vertically centered
+        // (31 Dec 2026: user drew it mid-right, tall and narrow).
+        // Height = padding + 6 colors + divider + -/value/+ +
+        // Magnifier/Eraser/Clear/Close icons, matching
+        // layout_buttons below.
+        // 56 wide (31 Dec 2026): icon buttons instead of text
+        // pills, so the whole column is one uniform narrow width.
+        let toolbar_w = (56.0 * scale) as i32;
+        let toolbar_h = (570.0 * scale) as i32;
+        let margin = (16.0 * scale) as i32;
+        let top = ((h - toolbar_h) / 2).max(0);
         let toolbar = RECT {
-            left: (w - toolbar_w) / 2,
-            top: (46.0 * scale) as i32, // below the notch pill
-            right: (w + toolbar_w) / 2,
-            bottom: (46.0 * scale) as i32 + toolbar_h,
+            left: w - margin - toolbar_w,
+            top,
+            right: w - margin,
+            bottom: top + toolbar_h,
         };
 
+        let saved = crate::config::PenState::load();
         let pen = Box::new(Pen {
             hwnd: HWND::default(),
             dc,
@@ -167,9 +195,9 @@ mod imp {
             scale,
             toolbar,
             buttons: Vec::new(),
-            color: 0,
-            width: f32::from_bits(PEN_WIDTH_BITS.load(Ordering::SeqCst)).clamp(1.0, 16.0),
-            eraser_size: f32::from_bits(ERASER_SIZE_BITS.load(Ordering::SeqCst)).clamp(20.0, 200.0),
+            color: saved.color.min(COLORS.len() - 1),
+            width: saved.width.clamp(1.0, 16.0),
+            eraser_size: saved.eraser_size.clamp(20.0, 200.0),
             eraser: false,
             drawing: false,
             erase_drag: false,
@@ -214,6 +242,9 @@ mod imp {
             DispatchMessageW(&msg);
         }
         cleanup(pen_ptr);
+        if OPEN_LENS_AFTER_CLOSE.swap(false, Ordering::SeqCst) {
+            crate::magnifier_overlay::open();
+        }
     }
 
     unsafe fn cleanup(pen_ptr: *mut Pen) {
@@ -270,6 +301,7 @@ mod imp {
                             Action::Color(i) => {
                                 pen.color = i;
                                 pen.eraser = false;
+                                save_state(pen);
                             }
                             // Contextual size control (v16): +/- adjusts
                             // the ACTIVE tool. Eraser steps 10px from
@@ -278,22 +310,23 @@ mod imp {
                             Action::Thinner => {
                                 if pen.eraser {
                                     pen.eraser_size = (pen.eraser_size - 10.0).max(20.0);
-                                    ERASER_SIZE_BITS
-                                        .store(pen.eraser_size.to_bits(), Ordering::SeqCst);
                                 } else {
                                     pen.width = (pen.width - 1.0).max(1.0);
-                                    PEN_WIDTH_BITS.store(pen.width.to_bits(), Ordering::SeqCst);
                                 }
+                                save_state(pen);
                             }
                             Action::Thicker => {
                                 if pen.eraser {
                                     pen.eraser_size = (pen.eraser_size + 10.0).min(200.0);
-                                    ERASER_SIZE_BITS
-                                        .store(pen.eraser_size.to_bits(), Ordering::SeqCst);
                                 } else {
                                     pen.width = (pen.width + 1.0).min(16.0);
-                                    PEN_WIDTH_BITS.store(pen.width.to_bits(), Ordering::SeqCst);
                                 }
+                                save_state(pen);
+                            }
+                            Action::Magnifier => {
+                                OPEN_LENS_AFTER_CLOSE.store(true, Ordering::SeqCst);
+                                let _ = DestroyWindow(hwnd);
+                                return LRESULT(0);
                             }
                             Action::Eraser => pen.eraser = !pen.eraser,
                             Action::Clear => clear_canvas(pen),
@@ -483,48 +516,55 @@ mod imp {
     }
 
     unsafe fn layout_buttons(pen: &mut Pen) {
+        // Vertical column (31 Dec 2026): same controls as the old
+        // horizontal bar, stacked top-to-bottom on the right edge:
+        // colors, divider, -, size value, +, Magnifier, Eraser,
+        // Clear, Close.
         let s = pen.scale;
         let t = pen.toolbar;
-        let cy = (t.top + t.bottom) / 2;
-        let mut x = t.left + (16.0 * s) as i32;
+        let cx = (t.left + t.right) / 2;
+        let mut y = t.top + (14.0 * s) as i32;
         let mut buttons = Vec::new();
         // Color swatches.
         for i in 0..COLORS.len() {
             let d = (34.0 * s) as i32;
             buttons.push((
                 RECT {
-                    left: x,
-                    top: cy - d / 2,
-                    right: x + d,
-                    bottom: cy + d / 2,
+                    left: cx - d / 2,
+                    top: y,
+                    right: cx + d / 2,
+                    bottom: y + d,
                 },
                 Action::Color(i),
             ));
-            x += d + (2.0 * s) as i32;
+            y += d + (4.0 * s) as i32;
         }
-        x += (10.0 * s) as i32;
-        let bh = (34.0 * s) as i32;
-        let push = |buttons: &mut Vec<(RECT, Action)>, x: &mut i32, w: f32, a: Action| {
+        y += (14.0 * s) as i32; // divider gap
+        let push = |buttons: &mut Vec<(RECT, Action)>, y: &mut i32, w: f32, h: f32, a: Action| {
             let bw = (w * s) as i32;
+            let bh = (h * s) as i32;
             buttons.push((
                 RECT {
-                    left: *x,
-                    top: cy - bh / 2,
-                    right: *x + bw,
-                    bottom: cy + bh / 2,
+                    left: cx - bw / 2,
+                    top: *y,
+                    right: cx + bw / 2,
+                    bottom: *y + bh,
                 },
                 a,
             ));
-            *x += bw + (6.0 * s) as i32;
+            *y += bh + (6.0 * s) as i32;
         };
-        push(&mut buttons, &mut x, 34.0, Action::Thinner);
-        // Width value sits between - and + (drawn, not a button).
-        x += (44.0 * s) as i32; // value slot (eraser shows 100)
-        push(&mut buttons, &mut x, 34.0, Action::Thicker);
-        x += (4.0 * s) as i32;
-        push(&mut buttons, &mut x, 78.0, Action::Eraser);
-        push(&mut buttons, &mut x, 62.0, Action::Clear);
-        push(&mut buttons, &mut x, 62.0, Action::Close);
+        push(&mut buttons, &mut y, 40.0, 34.0, Action::Thinner);
+        // Size value sits between - and + (drawn, not a button).
+        y += (46.0 * s) as i32; // value slot (eraser shows 100)
+        push(&mut buttons, &mut y, 40.0, 34.0, Action::Thicker);
+        y += (4.0 * s) as i32;
+        // Icon buttons (31 Dec 2026), same 40px column width as
+        // +/- above: magnifier, eraser, trash (clear), X (close).
+        push(&mut buttons, &mut y, 40.0, 38.0, Action::Magnifier);
+        push(&mut buttons, &mut y, 40.0, 38.0, Action::Eraser);
+        push(&mut buttons, &mut y, 40.0, 38.0, Action::Clear);
+        push(&mut buttons, &mut y, 40.0, 38.0, Action::Close);
         pen.buttons = buttons;
     }
 
@@ -712,8 +752,10 @@ mod imp {
         SetBkMode(pen.dc, TRANSPARENT);
         SetTextColor(pen.dc, COLORREF(0x00F5F5F5));
 
-        // Clean toolbar, NO icon glyphs (v8 feedback): color dots,
-        // text labels, simple shapes only.
+        // Color dots, +/- symbols, and simple drawn icons for
+        // Eraser/Clear/Close (31 Dec 2026: icons keep the column
+        // one uniform narrow width; no text pills, no tooltips in
+        // this hand-drawn overlay, so icons are self-evident).
         for (rect, action) in pen.buttons.clone() {
             let cx = (rect.left + rect.right) / 2;
             let cy = (rect.top + rect.bottom) / 2;
@@ -734,45 +776,58 @@ mod imp {
                         ring_w(pen, cx, cy, 15.5 * s, 1.1, (255, 255, 255), 255);
                     }
                 }
-                Action::Eraser if pen.eraser => {
-                    fill_rounded(pen, rect, 17.0 * s, (56, 189, 248), 255);
-                    SetTextColor(pen.dc, COLORREF(0x00101010));
-                    draw_text(pen, rect, "Eraser");
-                    SetTextColor(pen.dc, COLORREF(0x00F5F5F5));
+                Action::Magnifier | Action::Eraser | Action::Clear | Action::Close => {
+                    // Icon button; active eraser = filled accent,
+                    // hover brightens the rest.
+                    let active = action == Action::Eraser && pen.eraser;
+                    if active {
+                        fill_rounded(pen, rect, 12.0 * s, (56, 189, 248), 255);
+                    } else {
+                        let a = if hovered { 58 } else { 30 };
+                        fill_rounded(pen, rect, 12.0 * s, (255, 255, 255), a);
+                    }
+                    let ink = if active {
+                        (16, 16, 20)
+                    } else {
+                        (245, 245, 245)
+                    };
+                    match action {
+                        Action::Magnifier => draw_magnifier_icon(pen, cx, cy, s, ink),
+                        Action::Eraser => draw_eraser_icon(pen, cx, cy, s, ink),
+                        Action::Clear => draw_trash_icon(pen, cx, cy, s, ink),
+                        _ => draw_close_icon(pen, cx, cy, s, ink),
+                    }
                 }
                 _ => {
-                    // Text pill; hover brightens.
+                    // +/- symbol button; hover brightens.
                     let a = if hovered { 58 } else { 30 };
-                    fill_rounded(pen, rect, 17.0 * s, (255, 255, 255), a);
+                    fill_rounded(pen, rect, 12.0 * s, (255, 255, 255), a);
                     let label = match action {
                         Action::Thinner => "\u{2212}",
                         Action::Thicker => "+",
-                        Action::Eraser => "Eraser",
-                        Action::Clear => "Clear",
-                        Action::Close => "Close",
-                        Action::Color(_) => "",
+                        _ => "",
                     };
                     draw_text(pen, rect, label);
                 }
             }
         }
-        // Divider between colors and tools.
+        // Divider between colors and tools (horizontal now).
         if pen.buttons.len() >= 7 {
-            let dx = pen.buttons[5].0.right + (8.0 * s) as i32;
+            let dy = pen.buttons[5].0.bottom + (9.0 * s) as i32;
             let t = pen.toolbar;
-            for y in (t.top + (12.0 * s) as i32)..(t.bottom - (12.0 * s) as i32) {
-                put(pen, dx, y, 255, 255, 255, 36);
+            for x in (t.left + (14.0 * s) as i32)..(t.right - (14.0 * s) as i32) {
+                put(pen, x, dy, 255, 255, 255, 36);
             }
         }
-        // Width value between - and +.
+        // Size value between - (above) and + (below).
         if pen.buttons.len() >= 8 {
             let minus = pen.buttons[6].0;
             let plus = pen.buttons[7].0;
             let rect = RECT {
-                left: minus.right,
-                top: minus.top,
-                right: plus.left,
-                bottom: minus.bottom,
+                left: pen.toolbar.left,
+                top: minus.bottom,
+                right: pen.toolbar.right,
+                bottom: plus.top,
             };
             // Contextual value: eraser mode shows eraser diameter
             // (starts 100), pen mode shows pen width. Preview dot /
@@ -830,6 +885,173 @@ mod imp {
                 }
             }
         }
+    }
+
+    /// Thick round-capped line segment (icon strokes).
+    unsafe fn line(
+        pen: &mut Pen,
+        from: (f32, f32),
+        to: (f32, f32),
+        half_thickness: f32,
+        c: (u8, u8, u8),
+        a: u8,
+    ) {
+        let dist = (to.0 - from.0).hypot(to.1 - from.1);
+        let steps = (dist / 0.5).ceil().max(1.0) as i32;
+        for i in 0..=steps {
+            let t = i as f32 / steps as f32;
+            let x = (from.0 + (to.0 - from.0) * t).round() as i32;
+            let y = (from.1 + (to.1 - from.1) * t).round() as i32;
+            fill_circle(pen, x, y, half_thickness, c, a);
+        }
+    }
+
+    /// Magnifier: lens circle + handle, same stroke weight as
+    /// the other column icons.
+    unsafe fn draw_magnifier_icon(pen: &mut Pen, cx: i32, cy: i32, s: f32, ink: (u8, u8, u8)) {
+        let (cx, cy) = (cx as f32, cy as f32);
+        ring_w(
+            pen,
+            (cx - 2.5 * s) as i32,
+            (cy - 2.5 * s) as i32,
+            7.0 * s,
+            1.1 * s,
+            ink,
+            255,
+        );
+        line(
+            pen,
+            (cx + 2.5 * s, cy + 2.5 * s),
+            (cx + 8.5 * s, cy + 8.5 * s),
+            1.4 * s,
+            ink,
+            255,
+        );
+    }
+
+    /// Eraser: tilted eraser block (Lucide-style silhouette)
+    /// with the sleeve band across it, outline only.
+    unsafe fn draw_eraser_icon(pen: &mut Pen, cx: i32, cy: i32, s: f32, ink: (u8, u8, u8)) {
+        let (cx, cy) = (cx as f32, cy as f32);
+        let ht = 1.1 * s;
+        // Silhouette points, clockwise from top-left of the tip.
+        let pts = [
+            (cx - 3.0 * s, cy - 9.0 * s),
+            (cx + 9.0 * s, cy + 3.0 * s),
+            (cx + 5.0 * s, cy + 7.0 * s),
+            (cx - 7.0 * s, cy + 7.0 * s),
+            (cx - 10.0 * s, cy + 4.0 * s),
+        ];
+        for i in 0..pts.len() {
+            line(pen, pts[i], pts[(i + 1) % pts.len()], ht, ink, 255);
+        }
+        // Sleeve band + ground line under the tip.
+        line(
+            pen,
+            (cx - 7.0 * s, cy + 1.0 * s),
+            (cx + 2.0 * s, cy + 7.0 * s),
+            ht,
+            ink,
+            255,
+        );
+        line(
+            pen,
+            (cx - 7.0 * s, cy + 10.5 * s),
+            (cx + 9.0 * s, cy + 10.5 * s),
+            ht,
+            ink,
+            160,
+        );
+    }
+
+    /// Trash can: lid + handle, tapered body, two inner lines.
+    unsafe fn draw_trash_icon(pen: &mut Pen, cx: i32, cy: i32, s: f32, ink: (u8, u8, u8)) {
+        let (cx, cy) = (cx as f32, cy as f32);
+        let ht = 1.1 * s;
+        // Handle + lid.
+        line(
+            pen,
+            (cx - 3.0 * s, cy - 7.0 * s),
+            (cx - 3.0 * s, cy - 9.5 * s),
+            ht,
+            ink,
+            255,
+        );
+        line(
+            pen,
+            (cx - 3.0 * s, cy - 9.5 * s),
+            (cx + 3.0 * s, cy - 9.5 * s),
+            ht,
+            ink,
+            255,
+        );
+        line(
+            pen,
+            (cx + 3.0 * s, cy - 9.5 * s),
+            (cx + 3.0 * s, cy - 7.0 * s),
+            ht,
+            ink,
+            255,
+        );
+        line(
+            pen,
+            (cx - 8.5 * s, cy - 7.0 * s),
+            (cx + 8.5 * s, cy - 7.0 * s),
+            ht,
+            ink,
+            255,
+        );
+        // Tapered body.
+        line(
+            pen,
+            (cx - 6.5 * s, cy - 4.5 * s),
+            (cx - 5.0 * s, cy + 9.0 * s),
+            ht,
+            ink,
+            255,
+        );
+        line(
+            pen,
+            (cx - 5.0 * s, cy + 9.0 * s),
+            (cx + 5.0 * s, cy + 9.0 * s),
+            ht,
+            ink,
+            255,
+        );
+        line(
+            pen,
+            (cx + 5.0 * s, cy + 9.0 * s),
+            (cx + 6.5 * s, cy - 4.5 * s),
+            ht,
+            ink,
+            255,
+        );
+        // Inner lines.
+        line(
+            pen,
+            (cx - 2.2 * s, cy - 1.5 * s),
+            (cx - 1.8 * s, cy + 6.0 * s),
+            ht,
+            ink,
+            200,
+        );
+        line(
+            pen,
+            (cx + 2.2 * s, cy - 1.5 * s),
+            (cx + 1.8 * s, cy + 6.0 * s),
+            ht,
+            ink,
+            200,
+        );
+    }
+
+    /// Close: plain X.
+    unsafe fn draw_close_icon(pen: &mut Pen, cx: i32, cy: i32, s: f32, ink: (u8, u8, u8)) {
+        let (cx, cy) = (cx as f32, cy as f32);
+        let r = 6.5 * s;
+        let ht = 1.2 * s;
+        line(pen, (cx - r, cy - r), (cx + r, cy + r), ht, ink, 255);
+        line(pen, (cx + r, cy - r), (cx - r, cy + r), ht, ink, 255);
     }
 
     unsafe fn draw_text(pen: &mut Pen, rect: RECT, text: &str) {

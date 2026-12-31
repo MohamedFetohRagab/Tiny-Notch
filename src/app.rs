@@ -62,6 +62,14 @@ pub struct NotchApp {
     water: WaterState,
     timer: TimerState,
     shelf: pages::shelf::ShelfState,
+    clip: ClipState,
+    clip_rx: Receiver<ClipState>,
+    clip_cmd: Sender<ClipCmd>,
+    clip_page: pages::clipboard::ClipPageState,
+    /// Last show_clipboard value sent to the worker; None
+    /// forces the first frame to apply the saved config
+    /// (disabled page = worker does no background work).
+    clip_enabled_sent: Option<bool>,
     /// Right-click retract: suppress top-edge reveal until the
     /// mouse leaves the top zone, so it does not bounce back.
     retract_suppress: bool,
@@ -172,6 +180,21 @@ impl NotchApp {
             }
             Some(h.finish())
         });
+        let (clip_tx, clip_rx) = channel();
+        let (clip_cmd, clip_cmd_rx) = channel();
+        win::spawn_clipboard(clip_tx, clip_cmd_rx);
+        let clip_rx = wake_on(clip_rx, ctx.clone(), |c: &ClipState| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            c.loaded.hash(&mut h);
+            c.history_enabled.hash(&mut h);
+            c.diagnostic.hash(&mut h);
+            for i in &c.items {
+                i.id.hash(&mut h);
+                i.hash.hash(&mut h);
+            }
+            Some(h.finish())
+        });
         let (devices_tx, devices_rx) = channel();
         let (devices_cmd, devices_cmd_rx) = channel();
         win::spawn_devices(devices_tx, devices_cmd_rx);
@@ -231,6 +254,11 @@ impl NotchApp {
             water,
             timer,
             shelf: pages::shelf::ShelfState::default(),
+            clip: ClipState::default(),
+            clip_rx,
+            clip_cmd,
+            clip_page: pages::clipboard::ClipPageState::default(),
+            clip_enabled_sent: None,
             retract_suppress: false,
             manual_retract: false,
             mascot_tex: None,
@@ -296,6 +324,9 @@ impl NotchApp {
         }
         if self.cfg.show_shelf {
             v.push(Page::Shelf);
+        }
+        if self.cfg.show_clipboard {
+            v.push(Page::Clipboard);
         }
         v.push(Page::Settings);
         v
@@ -461,6 +492,9 @@ impl NotchApp {
         }
         while let Ok(d) = self.devices_rx.try_recv() {
             self.devices = d;
+        }
+        while let Ok(c) = self.clip_rx.try_recv() {
+            self.clip = c;
         }
         // (Assignment in the loop already keeps only the
         // latest device snapshot.)
@@ -759,6 +793,15 @@ impl eframe::App for NotchApp {
             self.thumb_tex = None;
             self.thumb_revision = 0;
             self.art_tint = None;
+        }
+        if self.clip_enabled_sent != Some(self.cfg.show_clipboard) {
+            self.clip_enabled_sent = Some(self.cfg.show_clipboard);
+            let _ = self
+                .clip_cmd
+                .send(ClipCmd::SetEnabled(self.cfg.show_clipboard));
+            if !self.cfg.show_clipboard {
+                self.clip = ClipState::default();
+            }
         }
         if !self.cfg.show_notifications && !self.notif_icon_tex.is_empty() {
             self.notif_icon_tex.clear();
@@ -1718,6 +1761,13 @@ impl NotchApp {
                 }
             }
             Page::Shelf => pages::shelf::ui(&mut content, &mut self.shelf, accent),
+            Page::Clipboard => pages::clipboard::ui(
+                &mut content,
+                &self.clip,
+                &mut self.clip_page,
+                &self.clip_cmd,
+                accent,
+            ),
             Page::Settings => {
                 if pages::settings::ui(&mut content, &mut self.cfg, accent) {
                     theme::set_style(&self.cfg.style);
@@ -1748,11 +1798,14 @@ impl NotchApp {
                 )
                 .size()
                 .x;
+            // With 10 pages (Clipboard added) inactive pills
+            // shrink a touch so the row still fits 440px.
+            let inactive_w = if pages.len() > 9 { 30.0 } else { 32.0 };
             let target = if self.page == *page {
                 // pad 12 + icon 17 + gap 6 + label + pad 12
                 47.0 + label_w
             } else {
-                32.0
+                inactive_w
             };
             targets.push((*page, target, label_w));
         }
@@ -1776,8 +1829,9 @@ impl NotchApp {
             .map(|(p, _, _)| self.nav_widths.get(p).copied().unwrap_or(36.0))
             .collect();
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            let est_w: f32 = widths.iter().sum::<f32>() + (pages.len() as f32 - 1.0) * 3.0;
+            let spacing = if pages.len() > 9 { 2.0 } else { 3.0 };
+            ui.spacing_mut().item_spacing.x = spacing;
+            let est_w: f32 = widths.iter().sum::<f32>() + (pages.len() as f32 - 1.0) * spacing;
             ui.add_space(((ui.available_width() - est_w) / 2.0).max(0.0));
             for (i, page) in pages.iter().enumerate() {
                 let selected = self.page == *page;
@@ -1821,6 +1875,9 @@ impl NotchApp {
                     self.page = *page;
                     if *page == Page::Devices {
                         let _ = self.devices_cmd.send(DeviceCmd::Refresh);
+                    }
+                    if *page == Page::Clipboard {
+                        let _ = self.clip_cmd.send(ClipCmd::Refresh);
                     }
                     self.page_changed_at = Instant::now();
                     self.force_open_until = None;

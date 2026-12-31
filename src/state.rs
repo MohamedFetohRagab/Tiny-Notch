@@ -146,6 +146,88 @@ pub fn layout_label(lang_id: u16) -> Option<&'static str> {
     }
 }
 
+/// Clipboard history (31 Dec 2026): the SAME items Windows
+/// shows in Win+V, read through the real WinRT history API
+/// (win/clipboard.rs) — Brim keeps no shadow history, so a
+/// copy anywhere appears in both and picking an item in Brim
+/// sets the real Windows clipboard content. Only the pin is
+/// Brim-local (user request): pinned keys live in
+/// clipboard-pins.json and merely sort those items first here.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ClipKind {
+    Text,
+    Image,
+    Files,
+    Other,
+}
+
+#[derive(Clone)]
+pub struct ClipItem {
+    /// Windows history item id (stable while the item lives
+    /// in history; used for use/delete and as a pin key).
+    pub id: String,
+    pub kind: ClipKind,
+    /// One/two-line preview: text excerpt, file names, or
+    /// "Image". Capped in the worker so a huge copy never
+    /// bloats memory.
+    pub preview: String,
+    /// Content hash (text/files preview) — second pin key, so
+    /// a pin survives the item being re-copied under a new id.
+    pub hash: u64,
+    /// Image thumbnail bytes (PNG/JPEG as Windows stored it),
+    /// capped by the worker; None for other kinds.
+    pub image_png: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Default)]
+pub struct ClipState {
+    pub loaded: bool,
+    /// Windows clipboard history on/off (Win+V setting).
+    pub history_enabled: bool,
+    pub items: Vec<ClipItem>,
+    /// Truthful status line for empty/denied states.
+    pub diagnostic: String,
+}
+
+pub enum ClipCmd {
+    /// Disabled page = no background work at all: the worker
+    /// unregisters its HistoryChanged handler and idles.
+    SetEnabled(bool),
+    Refresh,
+    Use(String),
+    Delete(String),
+    ClearAll,
+}
+
+/// Pin key for an item: id + content hash, either may match.
+pub fn clip_pin_key(item: &ClipItem) -> String {
+    format!("{}:{:x}", item.id, item.hash)
+}
+
+pub fn clip_is_pinned(item: &ClipItem, pins: &[String]) -> bool {
+    let by_id = format!("{}:", item.id);
+    let by_hash = format!(":{:x}", item.hash);
+    pins.iter()
+        .any(|p| p.starts_with(&by_id) || (item.hash != 0 && p.ends_with(&by_hash)))
+}
+
+/// Pinned first (in pin order is overkill — history order
+/// within each group), then the rest newest-first as Windows
+/// returned them. Pure + unit-tested.
+pub fn clip_sorted(items: &[ClipItem], pins: &[String]) -> Vec<ClipItem> {
+    let mut pinned: Vec<ClipItem> = Vec::new();
+    let mut rest: Vec<ClipItem> = Vec::new();
+    for item in items {
+        if clip_is_pinned(item, pins) {
+            pinned.push(item.clone());
+        } else {
+            rest.push(item.clone());
+        }
+    }
+    pinned.extend(rest);
+    pinned
+}
+
 pub enum NotifCmd {
     Open { app_id: String, app: String },
     Dismiss(u32),
@@ -540,5 +622,31 @@ mod perf_logic_tests {
             repaint_delay_ms(false, false, false, false, false, Some(0)),
             16
         );
+    }
+}
+
+#[cfg(test)]
+mod clip_logic_tests {
+    use super::*;
+    fn item(id: &str, hash: u64) -> ClipItem {
+        ClipItem {
+            id: id.into(),
+            kind: ClipKind::Text,
+            preview: id.into(),
+            hash,
+            image_png: None,
+        }
+    }
+    #[test]
+    fn pinned_sort_first_and_match_by_id_or_hash() {
+        let items = vec![item("a", 1), item("b", 2), item("c", 3)];
+        // Pin "c" by id, and a re-copied "b" (new id, same hash).
+        let pins = vec![clip_pin_key(&items[2]), "old-id:2".to_string()];
+        let sorted = clip_sorted(&items, &pins);
+        let ids: Vec<&str> = sorted.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["b", "c", "a"]);
+        assert!(!clip_is_pinned(&items[0], &pins));
+        // Hash 0 never matches by hash (unknown content).
+        assert!(!clip_is_pinned(&item("z", 0), &["x:0".to_string()]));
     }
 }

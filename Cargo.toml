@@ -19,6 +19,8 @@ raw-window-handle = "0.6"
 windows = { version = "0.60", features = [
     "Foundation",
     "ApplicationModel",
+    "ApplicationModel_DataTransfer",
+    "Storage",
     "Win32_Storage_FileSystem",
     "Foundation_Collections",
     "Media_Control",
@@ -47,6 +49,7 @@ windows = { version = "0.60", features = [
     "Win32_System_Power",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Magnification",
     "Win32_Devices_Display",
     "Win32_UI_Shell",
     "Win32_UI_Controls_Dialogs",
