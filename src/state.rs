@@ -631,6 +631,22 @@ pub fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
+/// Camera page (1 Jan 2027): worker-owned MediaCapture,
+/// preview frames arrive as RGBA; UI never blocks on it.
+#[derive(Clone, Default)]
+pub struct CameraState {
+    pub status: String,
+    pub frame: Option<(u32, u32, Vec<u8>)>,
+    pub recording: bool,
+    pub last_saved: String,
+}
+pub enum CameraCmd {
+    Start { folder: String },
+    Stop,
+    Photo,
+    ToggleRecord,
+}
+
 pub enum NotifCmd {
     Open { app_id: String, app: String },
     Dismiss(u32),

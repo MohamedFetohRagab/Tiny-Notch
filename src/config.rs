@@ -16,6 +16,11 @@ pub struct Config {
     pub show_clipboard: bool,
     #[serde(default = "default_true")]
     pub show_notes: bool,
+    #[serde(default = "default_true")]
+    pub show_camera: bool,
+    /// Camera save folder; empty = Pictures\Brim default.
+    #[serde(default)]
+    pub camera_folder: String,
     /// v15 whole-notch style: classic|acrylic|glass|midnight|light|sunset
     pub style: String,
     /// v15 user-chosen program paths for Shortcuts page.
@@ -85,6 +90,8 @@ impl Default for Config {
             show_shelf: true,
             show_clipboard: true,
             show_notes: true,
+            show_camera: true,
+            camera_folder: String::new(),
             style: "classic".to_string(),
             shortcuts: Vec::new(),
             timer_minutes: 25,

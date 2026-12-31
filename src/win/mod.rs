@@ -7,6 +7,7 @@ use crate::state::*;
 #[cfg(not(windows))]
 use std::sync::mpsc::{Receiver, Sender};
 
+mod camera;
 #[cfg(windows)]
 mod clipboard;
 #[cfg(windows)]
@@ -26,6 +27,7 @@ mod tray;
 #[cfg(windows)]
 mod window;
 
+pub use camera::*;
 #[cfg(windows)]
 pub use clipboard::*;
 #[cfg(windows)]
@@ -97,6 +99,13 @@ mod imp {
     pub fn local_utc_offset_secs() -> i64 {
         0
     }
+    pub fn local_stamp() -> String {
+        "00000000-000000".into()
+    }
+    pub fn pick_folder() -> Option<String> {
+        None
+    }
+    pub fn open_folder(_path: &str) {}
 
     pub fn pick_program() -> Option<String> {
         None

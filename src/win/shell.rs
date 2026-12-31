@@ -39,6 +39,52 @@ pub fn local_utc_offset_secs() -> i64 {
     ((local_as_utc - crate::state::now_unix()) as f64 / 60.0).round() as i64 * 60
 }
 
+/// Local timestamp for camera file names: YYYYMMDD-HHMMSS.
+pub fn local_stamp() -> String {
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    let t = unsafe { GetLocalTime() };
+    format!(
+        "{:04}{:02}{:02}-{:02}{:02}{:02}",
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
+    )
+}
+
+/// Folder picker for the camera save folder (Settings).
+pub fn pick_folder() -> Option<String> {
+    use windows::Win32::UI::Shell::*;
+    unsafe {
+        let title: Vec<u16> = "Choose camera folder\0".encode_utf16().collect();
+        let info = BROWSEINFOW {
+            lpszTitle: PCWSTR(title.as_ptr()),
+            ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
+            ..Default::default()
+        };
+        let pidl = SHBrowseForFolderW(&info);
+        if pidl.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 260];
+        let ok = SHGetPathFromIDListW(pidl, &mut buf).as_bool();
+        windows::Win32::System::Com::CoTaskMemFree(Some(pidl as *const core::ffi::c_void));
+        if !ok {
+            return None;
+        }
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        let path = String::from_utf16_lossy(&buf[..end]);
+        if path.is_empty() {
+            None
+        } else {
+            Some(path)
+        }
+    }
+}
+
+/// Open a folder in Explorer (camera page button).
+pub fn open_folder(path: &str) {
+    let _ = std::fs::create_dir_all(path);
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+}
+
 pub fn start_with_windows_enabled() -> bool {
     use windows::Win32::System::Registry::*;
     unsafe {

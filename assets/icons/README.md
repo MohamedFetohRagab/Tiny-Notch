@@ -9,3 +9,4 @@ White-on-transparent 96px alpha masks, tinted at draw time.
 
 Style A (Lucide outline) chosen by the user 31 Dec 2026 over
 Phosphor (B) and Fluent filled (C).
+- camera, video, folder, square icons: Lucide (ISC), rasterized masks embedded in src/icon_masks.rs.

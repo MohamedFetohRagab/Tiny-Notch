@@ -25,6 +25,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                     (icons::SAFE, "Shelf", &mut cfg.show_shelf),
                     (icons::CLIPBOARD, "Clipboard", &mut cfg.show_clipboard),
                     (icons::NOTE, "Notes", &mut cfg.show_notes),
+                    (icons::CAMERA, "Camera", &mut cfg.show_camera),
                 ];
                 let last = rows.len() - 1;
                 for (i, (glyph, label, flag)) in rows.into_iter().enumerate() {
@@ -44,6 +45,31 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                         ui.add_space(7.0);
                     }
                 }
+            });
+            ui.add_space(theme::SPACE_MD);
+
+            // Camera save folder (1 Jan 2027): picker +
+            // current path; empty config = Pictures\\Brim.
+            theme::label(ui, theme::section("Camera"));
+            ui.add_space(7.0);
+            theme::card_frame().show(ui, |ui| {
+                theme::label(ui, theme::body("Save photos & videos to"));
+                ui.add_space(4.0);
+                let shown = crate::pages::camera::effective_folder(cfg);
+                theme::label(ui, theme::faint(&shown));
+                ui.add_space(7.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Choose folder…").clicked() {
+                        if let Some(path) = crate::win::pick_folder() {
+                            cfg.camera_folder = path;
+                            changed = true;
+                        }
+                    }
+                    if !cfg.camera_folder.is_empty() && ui.button("Use default").clicked() {
+                        cfg.camera_folder = String::new();
+                        changed = true;
+                    }
+                });
             });
             ui.add_space(theme::SPACE_MD);
 

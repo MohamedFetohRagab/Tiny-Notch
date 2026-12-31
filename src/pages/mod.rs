@@ -1,3 +1,4 @@
+pub mod camera;
 pub mod clipboard;
 pub mod devices;
 pub mod music;
@@ -22,6 +23,7 @@ pub enum Page {
     Shelf,
     Clipboard,
     Notes,
+    Camera,
     Settings,
 }
 
@@ -38,6 +40,7 @@ impl Page {
             Page::Shelf => "Shelf",
             Page::Clipboard => "Clipboard",
             Page::Notes => "Notes",
+            Page::Camera => "Camera",
             Page::Settings => "Settings",
         }
     }
@@ -53,6 +56,7 @@ impl Page {
             Page::Shelf => crate::icons::SAFE,
             Page::Clipboard => crate::icons::CLIPBOARD,
             Page::Notes => crate::icons::NOTE,
+            Page::Camera => crate::icons::CAMERA,
             Page::Settings => crate::icons::SETTINGS,
         }
     }

@@ -139,6 +139,35 @@ where
     }
 }
 
+/// Wait for a WinRT async action (no result) with timeout.
+pub(super) fn wait_action(
+    op: &windows_future::IAsyncAction,
+    timeout: Duration,
+) -> std::result::Result<(), String> {
+    use windows_future::AsyncStatus;
+    let start = std::time::Instant::now();
+    loop {
+        match op.Status() {
+            Ok(AsyncStatus::Completed) => {
+                return op.GetResults().map_err(|e| format!("{e}"));
+            }
+            Ok(AsyncStatus::Error) => return Err("Windows returned an error".into()),
+            Ok(AsyncStatus::Canceled) => return Err("Request canceled".into()),
+            _ => {
+                if start.elapsed() >= timeout {
+                    let _ = op.Cancel();
+                    return Err(format!(
+                        "Timed out after {}s waiting for Windows",
+                        timeout.as_secs()
+                    ));
+                }
+                pump_messages();
+                std::thread::sleep(Duration::from_millis(25));
+            }
+        }
+    }
+}
+
 pub(super) fn read_thumbnail(
     reference: &windows::Storage::Streams::IRandomAccessStreamReference,
 ) -> Option<Vec<u8>> {

@@ -67,6 +67,13 @@ pub struct NotchApp {
     clip_cmd: Sender<ClipCmd>,
     clip_page: pages::clipboard::ClipPageState,
     notes: pages::notes::NotesState,
+    cam: CameraState,
+    cam_rx: Receiver<CameraState>,
+    cam_cmd: Sender<CameraCmd>,
+    cam_page: pages::camera::CameraPageState,
+    /// Camera worker Start sent (page open); Stop on leave/
+    /// collapse/disable so camera is never on in background.
+    cam_active: bool,
     /// Last show_clipboard value sent to the worker; None
     /// forces the first frame to apply the saved config
     /// (disabled page = worker does no background work).
@@ -200,6 +207,10 @@ impl NotchApp {
             }
             Some(h.finish())
         });
+        let (cam_tx, cam_rx) = channel();
+        let (cam_cmd, cam_cmd_rx) = channel();
+        win::spawn_camera(cam_tx, cam_cmd_rx);
+        let cam_rx = wake_on(cam_rx, ctx.clone(), |_| None::<()>);
         let (devices_tx, devices_rx) = channel();
         let (devices_cmd, devices_cmd_rx) = channel();
         win::spawn_devices(devices_tx, devices_cmd_rx);
@@ -264,6 +275,11 @@ impl NotchApp {
             clip_cmd,
             clip_page: pages::clipboard::ClipPageState::default(),
             notes: pages::notes::NotesState::default(),
+            cam: CameraState::default(),
+            cam_rx,
+            cam_cmd,
+            cam_page: pages::camera::CameraPageState::default(),
+            cam_active: false,
             clip_enabled_sent: None,
             retract_suppress: false,
             manual_retract: false,
@@ -337,6 +353,9 @@ impl NotchApp {
         }
         if self.cfg.show_notes {
             v.push(Page::Notes);
+        }
+        if self.cfg.show_camera {
+            v.push(Page::Camera);
         }
         v.push(Page::Settings);
         v
@@ -515,6 +534,13 @@ impl NotchApp {
         }
         if let Some(c) = latest_clip {
             self.clip = c;
+        }
+        let mut latest_cam = None;
+        while let Ok(c) = self.cam_rx.try_recv() {
+            latest_cam = Some(c);
+        }
+        if let Some(c) = latest_cam {
+            self.cam = c;
         }
         // (Assignment in the loop already keeps only the
         // latest device snapshot.)
@@ -954,6 +980,24 @@ impl eframe::App for NotchApp {
         }
         // Note editor expands with the notch at the top:
         // keep the notch open while editing.
+        // Camera runs ONLY while its page is open and the
+        // notch expanded (privacy + performance); leaving,
+        // collapsing, disabling, or a screen tool stops it
+        // (worker finalizes any recording first).
+        let cam_want = self.cfg.show_camera
+            && self.page == Page::Camera
+            && self.expanded
+            && !tool_active
+            && !self.hidden;
+        if cam_want && !self.cam_active {
+            self.cam_active = true;
+            let _ = self.cam_cmd.send(CameraCmd::Start {
+                folder: pages::camera::effective_folder(&self.cfg),
+            });
+        } else if !cam_want && self.cam_active {
+            self.cam_active = false;
+            let _ = self.cam_cmd.send(CameraCmd::Stop);
+        }
         let editor_open = self.cfg.show_notes && self.notes.editor_open() && !tool_active;
         if editor_open {
             self.expanded = true;
@@ -1911,6 +1955,14 @@ impl NotchApp {
                 accent,
             ),
             Page::Notes => pages::notes::ui(&mut content, &mut self.notes, accent),
+            Page::Camera => pages::camera::ui(
+                &mut content,
+                &mut self.cam_page,
+                &self.cam,
+                &self.cfg,
+                accent,
+                &self.cam_cmd,
+            ),
             Page::Settings => {
                 if pages::settings::ui(&mut content, &mut self.cfg, accent) {
                     theme::set_style(&self.cfg.style);
@@ -1943,7 +1995,9 @@ impl NotchApp {
                 .x;
             // With 10 pages (Clipboard added) inactive pills
             // shrink a touch so the row still fits 440px.
-            let inactive_w = if pages.len() > 10 {
+            let inactive_w = if pages.len() > 11 {
+                24.0
+            } else if pages.len() > 10 {
                 27.0
             } else if pages.len() > 9 {
                 30.0
