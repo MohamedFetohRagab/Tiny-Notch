@@ -93,19 +93,36 @@ fn draw_raster(
 ) -> bool {
     let ctx = painter.ctx();
     let id = egui::Id::new(("brim-raster-icon", name));
-    let tex: Option<egui::TextureHandle> = ctx.data_mut(|d| {
-        d.get_temp_mut_or_insert_with(id, || {
-            let img = image::load_from_memory(png).ok()?.to_rgba8();
+    // HANG FIX (31 Dec 2026, user: hover -> "program not
+    // responding" instantly): never call load_texture inside
+    // ctx.data_mut. data_mut holds egui's context WRITE lock;
+    // load_texture reads input (context READ lock) — same
+    // thread, non-reentrant RwLock = self-deadlock on the
+    // first frame a raster icon is drawn (the nav clipboard
+    // icon, i.e. first hover/expand). Cache check, decode +
+    // load, and cache insert are three separate steps with
+    // no lock held across load_texture.
+    let cached: Option<egui::TextureHandle> =
+        ctx.data_mut(|d| d.get_temp::<Option<egui::TextureHandle>>(id).flatten());
+    let tex = match cached {
+        Some(tex) => tex,
+        None => {
+            let Some(img) = image::load_from_memory(png).ok().map(|i| i.to_rgba8()) else {
+                return false;
+            };
             let (w, h) = img.dimensions();
-            Some(ctx.load_texture(
+            if w == 0 || h == 0 || w > 256 || h > 256 {
+                return false;
+            }
+            let tex = ctx.load_texture(
                 name,
                 egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw()),
                 egui::TextureOptions::LINEAR,
-            ))
-        })
-        .clone()
-    });
-    let Some(tex) = tex else { return false };
+            );
+            ctx.data_mut(|d| d.insert_temp(id, Some(tex.clone())));
+            tex
+        }
+    };
     let rect = egui::Rect::from_center_size(center, egui::vec2(size, size));
     painter.add(egui::Shape::image(
         tex.id(),
@@ -151,4 +168,48 @@ pub fn draw(
 pub fn ui_icon(ui: &mut egui::Ui, icon: Icon, size: f32, color: egui::Color32) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     draw(ui.painter(), rect.center(), icon, size, color);
+}
+
+#[cfg(test)]
+mod tests {
+    /// Regression (31 Dec 2026 hang): first raster-icon draw
+    /// deadlocked the UI thread (load_texture inside
+    /// ctx.data_mut). Drawing must complete, twice (cold +
+    /// cached path).
+    #[test]
+    fn raster_icon_draw_does_not_deadlock() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(egui::RawInput::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            draw(
+                &painter,
+                egui::pos2(20.0, 20.0),
+                CLIPBOARD,
+                18.0,
+                egui::Color32::WHITE,
+            );
+            draw(
+                &painter,
+                egui::pos2(40.0, 20.0),
+                TRASH,
+                18.0,
+                egui::Color32::WHITE,
+            );
+            draw(
+                &painter,
+                egui::pos2(60.0, 20.0),
+                PIN,
+                18.0,
+                egui::Color32::WHITE,
+            );
+            // Second pass hits the cache.
+            draw(
+                &painter,
+                egui::pos2(20.0, 40.0),
+                CLIPBOARD,
+                18.0,
+                egui::Color32::WHITE,
+            );
+        });
+    }
 }

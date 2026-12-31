@@ -493,7 +493,16 @@ impl NotchApp {
         while let Ok(d) = self.devices_rx.try_recv() {
             self.devices = d;
         }
+        // Latest snapshot only (like media/notifications):
+        // assigning every queued ClipState drops the previous
+        // one's image bytes each time; if the worker ever
+        // publishes in a burst the UI must not chew through
+        // stale snapshots on the hover frame.
+        let mut latest_clip = None;
         while let Ok(c) = self.clip_rx.try_recv() {
+            latest_clip = Some(c);
+        }
+        if let Some(c) = latest_clip {
             self.clip = c;
         }
         // (Assignment in the loop already keeps only the
@@ -731,6 +740,20 @@ impl eframe::App for NotchApp {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // Frame watchdog (31 Dec 2026 hang): log any frame
+        // that blocks the UI thread >250ms, so a future
+        // "not responding" has a timestamped culprit window
+        // in the log instead of guesswork.
+        struct FrameWatch(Instant);
+        impl Drop for FrameWatch {
+            fn drop(&mut self) {
+                let ms = self.0.elapsed().as_millis();
+                if ms > 250 {
+                    crate::log::warn(&format!("slow UI frame: {ms}ms"));
+                }
+            }
+        }
+        let _frame_watch = FrameWatch(Instant::now());
         // Background only: no taskbar button / Alt-Tab entry.
         // Window starts hidden; apply WS_EX_TOOLWINDOW before the
         // first show, then re-check every frame so winit show/

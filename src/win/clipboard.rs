@@ -72,6 +72,10 @@ pub fn spawn_clipboard(tx: Sender<ClipState>, rx: Receiver<ClipCmd>) {
         let mut winrt_diag: String;
         let mut history_enabled: bool;
         let mut listener: HWND = HWND::default();
+        // Last published signature: identical snapshots are
+        // never re-sent (a HistoryChanged burst must not flood
+        // the UI channel with multi-MB image clones).
+        let mut last_sig: u64 = 0;
 
         let register = |changed: &Arc<AtomicBool>| -> Vec<i64> {
             let mut out = Vec::new();
@@ -105,13 +109,30 @@ pub fn spawn_clipboard(tx: Sender<ClipState>, rx: Receiver<ClipCmd>) {
                 } else {
                     String::new()
                 };
-                tx.send(ClipState {
-                    loaded: true,
-                    history_enabled,
-                    items,
-                    diagnostic,
-                })
-                .is_ok()
+                let sig = {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    history_enabled.hash(&mut h);
+                    diagnostic.hash(&mut h);
+                    for i in &items {
+                        i.id.hash(&mut h);
+                        i.hash.hash(&mut h);
+                        i.preview.hash(&mut h);
+                    }
+                    h.finish()
+                };
+                if sig == last_sig {
+                    true
+                } else {
+                    last_sig = sig;
+                    tx.send(ClipState {
+                        loaded: true,
+                        history_enabled,
+                        items,
+                        diagnostic,
+                    })
+                    .is_ok()
+                }
             }};
         }
 
