@@ -6,9 +6,10 @@ use eframe::egui;
 use std::collections::HashMap;
 use std::sync::mpsc::Sender;
 
-/// Clipboard page (31 Dec 2026): mirrors the real Windows
-/// clipboard history (same items as Win+V, kept in sync by
-/// win/clipboard.rs). Click an item to put it back on the
+/// Clipboard page (31 Dec 2026): every copy — text, images,
+/// files — captured by win/clipboard.rs and merged with the
+/// Win+V history when Windows allows reading it. Click an
+/// item to put it back on the
 /// Windows clipboard, trash deletes it from history, Clear
 /// All clears history. The pin is Brim-only: pinned items
 /// float to the top here and the pin survives restarts
@@ -136,30 +137,28 @@ pub fn ui(
     });
     ui.add_space(theme::SPACE_SM - 2.0);
 
+    // Status line (e.g. Windows denied Win+V access, so Brim
+    // records copies itself) — always visible, never a silent
+    // empty page.
+    if state.loaded && !state.diagnostic.is_empty() {
+        theme::label(
+            ui,
+            egui::RichText::new(&state.diagnostic)
+                .size(theme::TYPE_CAPTION)
+                .color(theme::warning()),
+        );
+        ui.add_space(theme::SPACE_XS);
+    }
     if state.items.is_empty() {
         let (title, body) = if !state.loaded {
-            ("Loading…", "Reading Windows clipboard history")
-        } else if !state.history_enabled {
-            (
-                "Clipboard history is off",
-                "Turn it on in Windows Settings → System → Clipboard (the Win+V switch), then copies appear here too.",
-            )
+            ("Loading…", "Reading clipboard")
         } else {
             (
                 "Nothing copied yet",
-                "Copy anything in Windows — it shows here and in Win+V, in sync.",
+                "Copy text, an image or files anywhere in Windows — it shows here and in Win+V.",
             )
         };
         theme::empty_state(ui, icons::CLIPBOARD, title, body, accent);
-        if state.loaded && !state.diagnostic.is_empty() && state.history_enabled {
-            ui.add_space(theme::SPACE_XS);
-            theme::label(
-                ui,
-                egui::RichText::new(&state.diagnostic)
-                    .size(theme::TYPE_CAPTION)
-                    .color(theme::warning()),
-            );
-        }
         return;
     }
 

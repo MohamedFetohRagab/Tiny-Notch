@@ -18,6 +18,57 @@
 //! click-through window receives no input itself), and the
 //! mouse wheel adjusts zoom 1.5x–4x (default 2x) while open.
 
+/// What a lens input does (31 Dec 2026 user request):
+/// right-click returns to the Pen instead of closing
+/// everything; Esc exits fully; wheel zooms.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LensEvent {
+    Escape,
+    RightClick,
+    WheelUp,
+    WheelDown,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LensAction {
+    Exit,
+    ReturnToPen,
+    ZoomIn,
+    ZoomOut,
+}
+pub fn lens_action(event: LensEvent) -> LensAction {
+    match event {
+        LensEvent::Escape => LensAction::Exit,
+        LensEvent::RightClick => LensAction::ReturnToPen,
+        LensEvent::WheelUp => LensAction::ZoomIn,
+        LensEvent::WheelDown => LensAction::ZoomOut,
+    }
+}
+/// Zoom in tenths, clamped 1.5x..=4.0x (pure, tested).
+pub fn lens_zoom_step(current_tenths: i32, action: LensAction) -> i32 {
+    match action {
+        LensAction::ZoomIn => (current_tenths + 2).clamp(15, 40),
+        LensAction::ZoomOut => (current_tenths - 2).clamp(15, 40),
+        _ => current_tenths,
+    }
+}
+
+#[cfg(test)]
+mod lens_tests {
+    use super::*;
+    #[test]
+    fn right_click_returns_to_pen_esc_exits() {
+        assert_eq!(lens_action(LensEvent::RightClick), LensAction::ReturnToPen);
+        assert_eq!(lens_action(LensEvent::Escape), LensAction::Exit);
+    }
+    #[test]
+    fn zoom_clamps() {
+        assert_eq!(lens_zoom_step(20, LensAction::ZoomIn), 22);
+        assert_eq!(lens_zoom_step(40, LensAction::ZoomIn), 40);
+        assert_eq!(lens_zoom_step(15, LensAction::ZoomOut), 15);
+        assert_eq!(lens_zoom_step(20, LensAction::Exit), 20);
+    }
+}
+
 #[cfg(not(windows))]
 pub fn open() {}
 
@@ -38,6 +89,9 @@ mod imp {
     /// Zoom in tenths (20 = 2.0x), adjusted by the wheel hook.
     static ZOOM_TENTHS: AtomicI32 = AtomicI32::new(20);
     static QUIT: AtomicBool = AtomicBool::new(false);
+    /// Right-click: close the lens and reopen the Pen
+    /// (31 Dec 2026 user request — do not exit completely).
+    static RETURN_TO_PEN: AtomicBool = AtomicBool::new(false);
 
     const LENS_LOGICAL: f32 = 200.0; // diameter, logical px
 
@@ -48,6 +102,7 @@ mod imp {
             return;
         }
         QUIT.store(false, Ordering::SeqCst);
+        RETURN_TO_PEN.store(false, Ordering::SeqCst);
         ZOOM_TENTHS.store(20, Ordering::SeqCst);
         std::thread::spawn(|| unsafe {
             run();
@@ -58,7 +113,9 @@ mod imp {
     unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
         if code >= 0 && (wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize) {
             let kb = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
-            if kb.vkCode == VK_ESCAPE.0 as u32 {
+            if kb.vkCode == VK_ESCAPE.0 as u32
+                && super::lens_action(super::LensEvent::Escape) == super::LensAction::Exit
+            {
                 QUIT.store(true, Ordering::SeqCst);
                 return LRESULT(1); // swallow the Esc
             }
@@ -70,15 +127,28 @@ mod imp {
         if code >= 0 {
             match wparam.0 as u32 {
                 WM_RBUTTONDOWN => {
+                    // Right-click returns to the Pen, it does
+                    // not close everything (user request).
+                    RETURN_TO_PEN.store(
+                        super::lens_action(super::LensEvent::RightClick)
+                            == super::LensAction::ReturnToPen,
+                        Ordering::SeqCst,
+                    );
                     QUIT.store(true, Ordering::SeqCst);
-                    return LRESULT(1); // swallow the exiting click
+                    return LRESULT(1); // swallow the click
                 }
                 WM_MOUSEWHEEL => {
                     let ms = &*(lparam.0 as *const MSLLHOOKSTRUCT);
                     let delta = (ms.mouseData >> 16) as i16 as i32;
-                    let step = if delta > 0 { 2 } else { -2 };
-                    let z = (ZOOM_TENTHS.load(Ordering::SeqCst) + step).clamp(15, 40);
-                    ZOOM_TENTHS.store(z, Ordering::SeqCst);
+                    let action = super::lens_action(if delta > 0 {
+                        super::LensEvent::WheelUp
+                    } else {
+                        super::LensEvent::WheelDown
+                    });
+                    ZOOM_TENTHS.store(
+                        super::lens_zoom_step(ZOOM_TENTHS.load(Ordering::SeqCst), action),
+                        Ordering::SeqCst,
+                    );
                     return LRESULT(1); // wheel zooms the lens, not the app under it
                 }
                 _ => {}
@@ -191,9 +261,15 @@ mod imp {
         let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook), Some(hinstance), 0)
             .unwrap_or_default();
 
-        // Hide the system cursor: the lens shows the magnified
-        // cursor at its center instead (user: "cursor يبقى عدسة").
-        let _ = MagShowSystemCursor(false);
+        // The mouse itself becomes a magnifier (31 Dec 2026
+        // user request). The lens host is click-through, so
+        // WM_SETCURSOR never reaches us — the cursor shape is
+        // whatever the app under the mouse sets. The only way
+        // to make it a magnifier everywhere is SetSystemCursor
+        // for the standard cursor ids while the lens is open,
+        // restored with SPI_SETCURSORS on exit. The magnified
+        // cursor inside the lens then shows the same glyph.
+        set_magnifier_system_cursor(scale);
         let _ = ShowWindow(host, SW_SHOWNOACTIVATE);
 
         let mut last_pos = (i32::MIN, i32::MIN);
@@ -243,7 +319,7 @@ mod imp {
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
 
-        let _ = MagShowSystemCursor(true);
+        restore_system_cursors();
         if !kb_hook.is_invalid() {
             let _ = UnhookWindowsHookEx(kb_hook);
         }
@@ -252,5 +328,133 @@ mod imp {
         }
         let _ = DestroyWindow(host);
         let _ = MagUninitialize();
+        if RETURN_TO_PEN.swap(false, Ordering::SeqCst) {
+            crate::pen_overlay::open();
+        }
+    }
+
+    /// Draw a clean magnifier cursor (white ring + handle with
+    /// dark outline, hotspot at the lens center) as a color
+    /// cursor. 48px canvas, distance-based AA like the pen
+    /// column icons.
+    unsafe fn magnifier_cursor(scale: f32) -> HCURSOR {
+        let size = (48.0 * scale).round().clamp(32.0, 96.0) as i32;
+        let screen_dc = GetDC(None);
+        let make_dib = |dc: HDC| -> (HBITMAP, *mut u8) {
+            let bmi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: size,
+                    biHeight: -size,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits: *mut core::ffi::c_void = std::ptr::null_mut();
+            match CreateDIBSection(Some(dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) {
+                Ok(bmp) => (bmp, bits as *mut u8),
+                Err(_) => (HBITMAP::default(), std::ptr::null_mut()),
+            }
+        };
+        let (color_bmp, color_bits) = make_dib(screen_dc);
+        let (mask_bmp, mask_bits) = make_dib(screen_dc);
+        let _ = ReleaseDC(None, screen_dc);
+        if color_bits.is_null() || mask_bits.is_null() {
+            return HCURSOR::default();
+        }
+        // Geometry in a 48-unit box: lens center (19,19) r=12,
+        // handle to (36,36). Stroke ~4.5 units.
+        let u = size as f32 / 48.0;
+        let (cx, cy, r) = (19.0 * u, 19.0 * u, 12.0 * u);
+        let handle_a = (cx + r * 0.72, cy + r * 0.72);
+        let handle_b = (36.0 * u, 36.0 * u);
+        let dist_seg = |px: f32, py: f32, a: (f32, f32), b: (f32, f32)| -> f32 {
+            let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+            let t = (((px - a.0) * vx + (py - a.1) * vy) / (vx * vx + vy * vy)).clamp(0.0, 1.0);
+            (px - (a.0 + vx * t)).hypot(py - (a.1 + vy * t))
+        };
+        for y in 0..size {
+            for x in 0..size {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let d_ring = ((px - cx).hypot(py - cy) - r).abs();
+                let d = d_ring.min(dist_seg(px, py, handle_a, handle_b));
+                // Dark outline pass slightly wider than white core.
+                let outline = (2.9 * u + 0.5 - d).clamp(0.0, 1.0);
+                let core = (1.9 * u + 0.5 - d).clamp(0.0, 1.0);
+                let idx = ((y * size + x) * 4) as usize;
+                let cpx = std::slice::from_raw_parts_mut(color_bits.add(idx), 4);
+                let mpx = std::slice::from_raw_parts_mut(mask_bits.add(idx), 4);
+                if outline > 0.0 {
+                    // Premultiplied: white core over dark outline.
+                    let a = outline;
+                    let (mut rr, mut gg, mut bb) = (20.0f32, 20.0f32, 24.0f32);
+                    if core > 0.0 {
+                        rr = 20.0 + (245.0 - 20.0) * core;
+                        gg = 20.0 + (245.0 - 20.0) * core;
+                        bb = 24.0 + (245.0 - 24.0) * core;
+                    }
+                    cpx[0] = (bb * a) as u8;
+                    cpx[1] = (gg * a) as u8;
+                    cpx[2] = (rr * a) as u8;
+                    cpx[3] = (255.0 * a) as u8;
+                    mpx[3] = 0; // opaque where drawn (mask AND=0)
+                } else {
+                    cpx.copy_from_slice(&[0, 0, 0, 0]);
+                    mpx.copy_from_slice(&[255, 255, 255, 255]);
+                }
+            }
+        }
+        let info = ICONINFO {
+            fIcon: BOOL(0),
+            xHotspot: cx as u32,
+            yHotspot: cy as u32,
+            hbmMask: mask_bmp,
+            hbmColor: color_bmp,
+        };
+        let cursor = CreateIconIndirect(&info)
+            .map(|h| HCURSOR(h.0))
+            .unwrap_or_default();
+        let _ = DeleteObject(color_bmp.into());
+        let _ = DeleteObject(mask_bmp.into());
+        cursor
+    }
+
+    unsafe fn set_magnifier_system_cursor(scale: f32) {
+        // Standard ids an app under the mouse might show.
+        const IDS: [u32; 14] = [
+            32512, // normal
+            32513, // ibeam
+            32514, // wait
+            32515, // cross
+            32516, // up
+            32642, // size nwse
+            32643, // size nesw
+            32644, // size we
+            32645, // size ns
+            32646, // size all
+            32648, // no
+            32649, // hand
+            32650, // app starting
+            32651, // help
+        ];
+        for id in IDS {
+            let cursor = magnifier_cursor(scale);
+            if !cursor.is_invalid() {
+                // SetSystemCursor takes ownership of the handle.
+                let _ = SetSystemCursor(cursor, SYSTEM_CURSOR_ID(id));
+            }
+        }
+    }
+
+    unsafe fn restore_system_cursors() {
+        let _ = SystemParametersInfoW(
+            SPI_SETCURSORS,
+            0,
+            None,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        );
     }
 }

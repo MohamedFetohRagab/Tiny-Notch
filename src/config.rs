@@ -382,6 +382,168 @@ impl Config {
     }
 }
 
+/// Brim-captured clipboard history (31 Dec 2026 fix): the
+/// WinRT history API denies unpackaged apps on his PC, so
+/// every copy is also captured via AddClipboardFormatListener
+/// and persisted here (clipboard-history.json) — text, HTML/
+/// RTF raw payloads and image PNGs base64'd, file paths as
+/// strings. Caps keep the file bounded: 25 entries, images
+/// dropped oldest-first past ~8 MB total.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredClip {
+    pub text: Option<String>,
+    pub html_b64: Option<String>,
+    pub rtf_b64: Option<String>,
+    pub image_b64: Option<String>,
+    pub files: Vec<String>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipboardHistory {
+    pub entries: Vec<StoredClip>,
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+pub fn b64_encode(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        out.push(B64[(b[0] >> 2) as usize] as char);
+        out.push(B64[(((b[0] & 3) << 4) | (b[1] >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            B64[(((b[1] & 15) << 2) | (b[2] >> 6)) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64[(b[2] & 63) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+pub fn b64_decode(text: &str) -> Option<Vec<u8>> {
+    let val = |c: u8| -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let bytes: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for chunk in bytes.chunks(4) {
+        let pad = chunk.iter().filter(|&&c| c == b'=').count();
+        if pad > 2 {
+            return None;
+        }
+        let mut n: u32 = 0;
+        for &c in chunk {
+            n = (n << 6) | if c == b'=' { 0 } else { val(c)? };
+        }
+        out.push((n >> 16) as u8);
+        if pad < 2 {
+            out.push((n >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(n as u8);
+        }
+    }
+    Some(out)
+}
+
+impl From<&crate::state::CapturedClip> for StoredClip {
+    fn from(c: &crate::state::CapturedClip) -> Self {
+        Self {
+            text: c.text.clone(),
+            html_b64: c.html.as_deref().map(b64_encode),
+            rtf_b64: c.rtf.as_deref().map(b64_encode),
+            image_b64: c.image_png.as_deref().map(b64_encode),
+            files: c.files.clone(),
+        }
+    }
+}
+impl From<&StoredClip> for crate::state::CapturedClip {
+    fn from(s: &StoredClip) -> Self {
+        Self {
+            text: s.text.clone(),
+            html: s.html_b64.as_deref().and_then(b64_decode),
+            rtf: s.rtf_b64.as_deref().and_then(b64_decode),
+            image_png: s.image_b64.as_deref().and_then(b64_decode),
+            files: s.files.clone(),
+        }
+    }
+}
+
+impl ClipboardHistory {
+    fn path() -> PathBuf {
+        config_dir().join("clipboard-history.json")
+    }
+    pub fn load() -> Vec<crate::state::CapturedClip> {
+        let stored: Self = std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        stored
+            .entries
+            .iter()
+            .map(crate::state::CapturedClip::from)
+            .filter(|c| !c.is_empty())
+            .take(25)
+            .collect()
+    }
+    pub fn save(entries: &[crate::state::CapturedClip]) {
+        // Bound total image payload: strip images from the
+        // oldest entries first (text/files still restore).
+        let mut stored: Vec<StoredClip> = entries.iter().take(25).map(StoredClip::from).collect();
+        let mut total: usize = stored
+            .iter()
+            .map(|e| e.image_b64.as_ref().map_or(0, |s| s.len()))
+            .sum();
+        for e in stored.iter_mut().rev() {
+            if total <= 11_000_000 {
+                break;
+            }
+            if let Some(img) = e.image_b64.take() {
+                total -= img.len();
+            }
+        }
+        let history = Self { entries: stored };
+        let path = Self::path();
+        let write = (|| -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let text = serde_json::to_string(&history)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            let tmp = path.with_extension("json.tmp");
+            {
+                use std::io::Write;
+                let mut f = std::fs::File::create(&tmp)?;
+                f.write_all(text.as_bytes())?;
+                f.sync_all()?;
+            }
+            std::fs::rename(&tmp, &path)
+        })();
+        if let Err(e) = write {
+            crate::log::error(&format!("clipboard history save failed: {e}"));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -430,5 +592,34 @@ mod tests {
         let cfg: Config = serde_json::from_str(r#"{"auto_hide":true}"#).unwrap();
         assert!(cfg.auto_hide);
         assert!(!cfg.auto_hide_explicit); // load() forces it off
+    }
+    #[test]
+    fn b64_roundtrip_and_rejects_garbage() {
+        for data in [
+            &b""[..],
+            b"f",
+            b"fo",
+            b"foo",
+            b"hello world",
+            &[0u8, 255, 1, 254, 2][..],
+        ] {
+            assert_eq!(b64_decode(&b64_encode(data)).as_deref(), Some(data));
+        }
+        assert_eq!(b64_decode("!!!"), None);
+        assert_eq!(b64_decode("abc"), None);
+    }
+    #[test]
+    fn clipboard_history_entry_roundtrip() {
+        let clip = crate::state::CapturedClip {
+            text: Some("héllo".into()),
+            html: Some(b"<b>x</b>".to_vec()),
+            rtf: None,
+            image_png: Some(vec![137, 80, 78, 71]),
+            files: vec![r"C:\a\b.txt".into()],
+        };
+        let stored = StoredClip::from(&clip);
+        let text = serde_json::to_string(&stored).unwrap();
+        let back: StoredClip = serde_json::from_str(&text).unwrap();
+        assert_eq!(crate::state::CapturedClip::from(&back), clip);
     }
 }

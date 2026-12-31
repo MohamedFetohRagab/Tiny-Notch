@@ -19,6 +19,118 @@
 //!   hit-tested manually, so colors always switch
 //! - Esc or the Close button exits; right-drag erases
 
+/// Pen column icons v2 (31 Dec 2026: user called the first
+/// hand-drawn set ugly). Geometry is Lucide's (24x24 grid,
+/// 2-unit stroke, round caps/joins) expressed as polylines +
+/// circle outlines, rasterized with distance-based
+/// anti-aliasing in the overlay — same optical size and
+/// stroke weight for every icon. Pure data so bounds are
+/// unit-tested on Linux; the preview PNG is generated from
+/// these exact coordinates.
+pub mod pen_icons {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub enum Icon {
+        Magnifier,
+        Eraser,
+        Trash,
+        Close,
+        Minus,
+        Plus,
+    }
+    pub type Segment = [(f32, f32); 2];
+    /// (segments, circles as (cx, cy, r)) in 24x24 space.
+    pub fn paths(icon: Icon) -> (Vec<Segment>, Vec<(f32, f32, f32)>) {
+        let seg = |a: (f32, f32), b: (f32, f32)| [a, b];
+        match icon {
+            // Lucide "search": circle + handle.
+            Icon::Magnifier => (
+                vec![seg((21.0, 21.0), (16.65, 16.65))],
+                vec![(11.0, 11.0, 8.0)],
+            ),
+            // Lucide "eraser".
+            Icon::Eraser => (
+                vec![
+                    seg((7.0, 21.0), (2.7, 16.7)),
+                    seg((2.7, 16.7), (12.3, 7.1)),
+                    seg((12.3, 7.1), (15.7, 7.1)),
+                    seg((15.7, 7.1), (21.3, 12.7)),
+                    seg((21.3, 12.7), (13.0, 21.0)),
+                    seg((13.0, 21.0), (7.0, 21.0)),
+                    seg((22.0, 21.0), (7.0, 21.0)),
+                    seg((5.0, 11.0), (14.0, 20.0)),
+                ],
+                vec![],
+            ),
+            // Lucide "trash-2" (rounded bottom corners sampled).
+            Icon::Trash => (
+                vec![
+                    seg((3.0, 6.0), (21.0, 6.0)),
+                    seg((19.0, 6.0), (19.0, 19.0)),
+                    seg((19.0, 19.0), (18.4, 20.4)),
+                    seg((18.4, 20.4), (17.0, 21.0)),
+                    seg((17.0, 21.0), (7.0, 21.0)),
+                    seg((7.0, 21.0), (5.6, 20.4)),
+                    seg((5.6, 20.4), (5.0, 19.0)),
+                    seg((5.0, 19.0), (5.0, 6.0)),
+                    seg((8.0, 6.0), (8.0, 4.0)),
+                    seg((8.0, 4.0), (10.0, 2.0)),
+                    seg((10.0, 2.0), (14.0, 2.0)),
+                    seg((14.0, 2.0), (16.0, 4.0)),
+                    seg((16.0, 4.0), (16.0, 6.0)),
+                    seg((10.0, 11.0), (10.0, 17.0)),
+                    seg((14.0, 11.0), (14.0, 17.0)),
+                ],
+                vec![],
+            ),
+            // Lucide "x".
+            Icon::Close => (
+                vec![seg((18.0, 6.0), (6.0, 18.0)), seg((6.0, 6.0), (18.0, 18.0))],
+                vec![],
+            ),
+            Icon::Minus => (vec![seg((5.0, 12.0), (19.0, 12.0))], vec![]),
+            Icon::Plus => (
+                vec![
+                    seg((5.0, 12.0), (19.0, 12.0)),
+                    seg((12.0, 5.0), (12.0, 19.0)),
+                ],
+                vec![],
+            ),
+        }
+    }
+    /// Stroke width in 24-grid units (Lucide default).
+    pub const STROKE: f32 = 2.0;
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        #[test]
+        fn all_icons_fit_the_24_grid() {
+            for icon in [
+                Icon::Magnifier,
+                Icon::Eraser,
+                Icon::Trash,
+                Icon::Close,
+                Icon::Minus,
+                Icon::Plus,
+            ] {
+                let (segs, circles) = paths(icon);
+                assert!(!segs.is_empty() || !circles.is_empty());
+                for s in &segs {
+                    for (x, y) in s {
+                        assert!(
+                            (0.0..=24.0).contains(x) && (0.0..=24.0).contains(y),
+                            "{icon:?} {x} {y}"
+                        );
+                    }
+                }
+                for (cx, cy, r) in circles {
+                    assert!(cx - r >= 0.0 && cy - r >= 0.0 && cx + r <= 24.0 && cy + r <= 24.0);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(not(windows))]
 pub fn open() {}
 
@@ -791,23 +903,24 @@ mod imp {
                     } else {
                         (245, 245, 245)
                     };
-                    match action {
-                        Action::Magnifier => draw_magnifier_icon(pen, cx, cy, s, ink),
-                        Action::Eraser => draw_eraser_icon(pen, cx, cy, s, ink),
-                        Action::Clear => draw_trash_icon(pen, cx, cy, s, ink),
-                        _ => draw_close_icon(pen, cx, cy, s, ink),
-                    }
+                    let icon = match action {
+                        Action::Magnifier => super::pen_icons::Icon::Magnifier,
+                        Action::Eraser => super::pen_icons::Icon::Eraser,
+                        Action::Clear => super::pen_icons::Icon::Trash,
+                        _ => super::pen_icons::Icon::Close,
+                    };
+                    draw_icon(pen, cx, cy, s, ink, icon);
                 }
                 _ => {
                     // +/- symbol button; hover brightens.
                     let a = if hovered { 58 } else { 30 };
                     fill_rounded(pen, rect, 12.0 * s, (255, 255, 255), a);
-                    let label = match action {
-                        Action::Thinner => "\u{2212}",
-                        Action::Thicker => "+",
-                        _ => "",
+                    let icon = if action == Action::Thinner {
+                        super::pen_icons::Icon::Minus
+                    } else {
+                        super::pen_icons::Icon::Plus
                     };
-                    draw_text(pen, rect, label);
+                    draw_icon(pen, cx, cy, s, (245, 245, 245), icon);
                 }
             }
         }
@@ -887,171 +1000,64 @@ mod imp {
         }
     }
 
-    /// Thick round-capped line segment (icon strokes).
-    unsafe fn line(
+    /// Rasterize a pen_icons path with distance-based AA:
+    /// every pixel's coverage comes from its distance to the
+    /// nearest segment/circle, giving clean round caps and
+    /// joins at any DPI — the v1 stamp-along-line icons were
+    /// the ugly ones the user rejected.
+    unsafe fn draw_icon(
         pen: &mut Pen,
-        from: (f32, f32),
-        to: (f32, f32),
-        half_thickness: f32,
-        c: (u8, u8, u8),
-        a: u8,
+        cx: i32,
+        cy: i32,
+        s: f32,
+        ink: (u8, u8, u8),
+        icon: super::pen_icons::Icon,
     ) {
-        let dist = (to.0 - from.0).hypot(to.1 - from.1);
-        let steps = (dist / 0.5).ceil().max(1.0) as i32;
-        for i in 0..=steps {
-            let t = i as f32 / steps as f32;
-            let x = (from.0 + (to.0 - from.0) * t).round() as i32;
-            let y = (from.1 + (to.1 - from.1) * t).round() as i32;
-            fill_circle(pen, x, y, half_thickness, c, a);
+        let box_px = 22.0 * s; // icon box, logical px
+        let unit = box_px / 24.0;
+        let origin = (cx as f32 - box_px / 2.0, cy as f32 - box_px / 2.0);
+        let half_stroke = super::pen_icons::STROKE * unit / 2.0;
+        let (segs, circles) = super::pen_icons::paths(icon);
+        let map = |p: (f32, f32)| (origin.0 + p.0 * unit, origin.1 + p.1 * unit);
+        let segs: Vec<[(f32, f32); 2]> = segs.iter().map(|sg| [map(sg[0]), map(sg[1])]).collect();
+        let circles: Vec<(f32, f32, f32)> = circles
+            .iter()
+            .map(|&(x, y, r)| {
+                let c = map((x, y));
+                (c.0, c.1, r * unit)
+            })
+            .collect();
+        let dist_seg = |px: f32, py: f32, a: (f32, f32), b: (f32, f32)| -> f32 {
+            let (vx, vy) = (b.0 - a.0, b.1 - a.1);
+            let len2 = vx * vx + vy * vy;
+            let t = if len2 > 0.0 {
+                (((px - a.0) * vx + (py - a.1) * vy) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (px - (a.0 + vx * t)).hypot(py - (a.1 + vy * t))
+        };
+        let pad = half_stroke + 1.5;
+        let x0 = (origin.0 - pad).floor() as i32;
+        let x1 = (origin.0 + box_px + pad).ceil() as i32;
+        let y0 = (origin.1 - pad).floor() as i32;
+        let y1 = (origin.1 + box_px + pad).ceil() as i32;
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let mut d = f32::MAX;
+                for sg in &segs {
+                    d = d.min(dist_seg(px, py, sg[0], sg[1]));
+                }
+                for &(ccx, ccy, r) in &circles {
+                    d = d.min(((px - ccx).hypot(py - ccy) - r).abs());
+                }
+                let coverage = (half_stroke + 0.5 - d).clamp(0.0, 1.0);
+                if coverage > 0.0 {
+                    put(pen, x, y, ink.0, ink.1, ink.2, (255.0 * coverage) as u8);
+                }
+            }
         }
-    }
-
-    /// Magnifier: lens circle + handle, same stroke weight as
-    /// the other column icons.
-    unsafe fn draw_magnifier_icon(pen: &mut Pen, cx: i32, cy: i32, s: f32, ink: (u8, u8, u8)) {
-        let (cx, cy) = (cx as f32, cy as f32);
-        ring_w(
-            pen,
-            (cx - 2.5 * s) as i32,
-            (cy - 2.5 * s) as i32,
-            7.0 * s,
-            1.1 * s,
-            ink,
-            255,
-        );
-        line(
-            pen,
-            (cx + 2.5 * s, cy + 2.5 * s),
-            (cx + 8.5 * s, cy + 8.5 * s),
-            1.4 * s,
-            ink,
-            255,
-        );
-    }
-
-    /// Eraser: tilted eraser block (Lucide-style silhouette)
-    /// with the sleeve band across it, outline only.
-    unsafe fn draw_eraser_icon(pen: &mut Pen, cx: i32, cy: i32, s: f32, ink: (u8, u8, u8)) {
-        let (cx, cy) = (cx as f32, cy as f32);
-        let ht = 1.1 * s;
-        // Silhouette points, clockwise from top-left of the tip.
-        let pts = [
-            (cx - 3.0 * s, cy - 9.0 * s),
-            (cx + 9.0 * s, cy + 3.0 * s),
-            (cx + 5.0 * s, cy + 7.0 * s),
-            (cx - 7.0 * s, cy + 7.0 * s),
-            (cx - 10.0 * s, cy + 4.0 * s),
-        ];
-        for i in 0..pts.len() {
-            line(pen, pts[i], pts[(i + 1) % pts.len()], ht, ink, 255);
-        }
-        // Sleeve band + ground line under the tip.
-        line(
-            pen,
-            (cx - 7.0 * s, cy + 1.0 * s),
-            (cx + 2.0 * s, cy + 7.0 * s),
-            ht,
-            ink,
-            255,
-        );
-        line(
-            pen,
-            (cx - 7.0 * s, cy + 10.5 * s),
-            (cx + 9.0 * s, cy + 10.5 * s),
-            ht,
-            ink,
-            160,
-        );
-    }
-
-    /// Trash can: lid + handle, tapered body, two inner lines.
-    unsafe fn draw_trash_icon(pen: &mut Pen, cx: i32, cy: i32, s: f32, ink: (u8, u8, u8)) {
-        let (cx, cy) = (cx as f32, cy as f32);
-        let ht = 1.1 * s;
-        // Handle + lid.
-        line(
-            pen,
-            (cx - 3.0 * s, cy - 7.0 * s),
-            (cx - 3.0 * s, cy - 9.5 * s),
-            ht,
-            ink,
-            255,
-        );
-        line(
-            pen,
-            (cx - 3.0 * s, cy - 9.5 * s),
-            (cx + 3.0 * s, cy - 9.5 * s),
-            ht,
-            ink,
-            255,
-        );
-        line(
-            pen,
-            (cx + 3.0 * s, cy - 9.5 * s),
-            (cx + 3.0 * s, cy - 7.0 * s),
-            ht,
-            ink,
-            255,
-        );
-        line(
-            pen,
-            (cx - 8.5 * s, cy - 7.0 * s),
-            (cx + 8.5 * s, cy - 7.0 * s),
-            ht,
-            ink,
-            255,
-        );
-        // Tapered body.
-        line(
-            pen,
-            (cx - 6.5 * s, cy - 4.5 * s),
-            (cx - 5.0 * s, cy + 9.0 * s),
-            ht,
-            ink,
-            255,
-        );
-        line(
-            pen,
-            (cx - 5.0 * s, cy + 9.0 * s),
-            (cx + 5.0 * s, cy + 9.0 * s),
-            ht,
-            ink,
-            255,
-        );
-        line(
-            pen,
-            (cx + 5.0 * s, cy + 9.0 * s),
-            (cx + 6.5 * s, cy - 4.5 * s),
-            ht,
-            ink,
-            255,
-        );
-        // Inner lines.
-        line(
-            pen,
-            (cx - 2.2 * s, cy - 1.5 * s),
-            (cx - 1.8 * s, cy + 6.0 * s),
-            ht,
-            ink,
-            200,
-        );
-        line(
-            pen,
-            (cx + 2.2 * s, cy - 1.5 * s),
-            (cx + 1.8 * s, cy + 6.0 * s),
-            ht,
-            ink,
-            200,
-        );
-    }
-
-    /// Close: plain X.
-    unsafe fn draw_close_icon(pen: &mut Pen, cx: i32, cy: i32, s: f32, ink: (u8, u8, u8)) {
-        let (cx, cy) = (cx as f32, cy as f32);
-        let r = 6.5 * s;
-        let ht = 1.2 * s;
-        line(pen, (cx - r, cy - r), (cx + r, cy + r), ht, ink, 255);
-        line(pen, (cx + r, cy - r), (cx - r, cy + r), ht, ink, 255);
     }
 
     unsafe fn draw_text(pen: &mut Pen, rect: RECT, text: &str) {

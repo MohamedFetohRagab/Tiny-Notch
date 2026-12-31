@@ -228,6 +228,150 @@ pub fn clip_sorted(items: &[ClipItem], pins: &[String]) -> Vec<ClipItem> {
     pinned
 }
 
+/// One copy captured directly from the Windows clipboard by
+/// the format listener (31 Dec 2026 fix). The WinRT history
+/// API returns AccessDenied for unpackaged apps on his PC, so
+/// Brim also captures every copy itself: whatever format the
+/// source app offered that we can faithfully restore later is
+/// kept — text, HTML/RTF raw payloads, image (PNG bytes) and
+/// file paths. A single copy often carries several at once
+/// (browser image = image + alt text; Explorer files = paths
+/// + text), so they live together in one entry.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct CapturedClip {
+    pub text: Option<String>,
+    /// Raw CF_HTML payload (header included), restored as-is.
+    pub html: Option<Vec<u8>>,
+    /// Raw "Rich Text Format" payload, restored as-is.
+    pub rtf: Option<Vec<u8>>,
+    pub image_png: Option<Vec<u8>>,
+    pub files: Vec<String>,
+}
+
+impl CapturedClip {
+    pub fn is_empty(&self) -> bool {
+        self.text.as_deref().is_none_or(|t| t.trim().is_empty())
+            && self.image_png.is_none()
+            && self.files.is_empty()
+            && self.html.is_none()
+            && self.rtf.is_none()
+    }
+    pub fn kind(&self) -> ClipKind {
+        if !self.files.is_empty() {
+            ClipKind::Files
+        } else if self.image_png.is_some() {
+            ClipKind::Image
+        } else if self.text.is_some() || self.html.is_some() || self.rtf.is_some() {
+            ClipKind::Text
+        } else {
+            ClipKind::Other
+        }
+    }
+    /// Stable content identity for dedupe/pins: same copy made
+    /// twice (or restored from Brim, which re-triggers the
+    /// listener) hashes the same and moves to the front
+    /// instead of duplicating.
+    pub fn hash(&self) -> u64 {
+        let mut buf = Vec::new();
+        if let Some(t) = &self.text {
+            buf.extend_from_slice(b"T");
+            buf.extend_from_slice(t.as_bytes());
+        }
+        if let Some(h) = &self.html {
+            buf.extend_from_slice(b"H");
+            buf.extend_from_slice(h);
+        }
+        if let Some(r) = &self.rtf {
+            buf.extend_from_slice(b"R");
+            buf.extend_from_slice(r);
+        }
+        if let Some(i) = &self.image_png {
+            buf.extend_from_slice(b"I");
+            buf.extend_from_slice(i);
+        }
+        for f in &self.files {
+            buf.extend_from_slice(b"F");
+            buf.extend_from_slice(f.as_bytes());
+        }
+        art_hash(&buf)
+    }
+    pub fn preview(&self) -> String {
+        match self.kind() {
+            ClipKind::Files => self
+                .files
+                .iter()
+                .map(|f| f.rsplit(['\\', '/']).next().unwrap_or(f).to_string())
+                .collect::<Vec<_>>()
+                .join("\n"),
+            ClipKind::Image => "Image".into(),
+            _ => self
+                .text
+                .clone()
+                .unwrap_or_else(|| "Rich text".into())
+                .chars()
+                .take(600)
+                .collect(),
+        }
+    }
+    /// UI item for a captured entry. Id is namespaced so
+    /// use/delete can tell Brim-captured from WinRT items.
+    pub fn to_item(&self) -> ClipItem {
+        ClipItem {
+            id: format!("brim:{:x}", self.hash()),
+            kind: self.kind(),
+            preview: self.preview(),
+            hash: self.hash(),
+            image_png: self.image_png.clone(),
+        }
+    }
+}
+
+/// Insert a fresh capture at the front, removing any older
+/// entry with identical content, capped like Windows (25).
+/// Returns false for an empty capture (nothing worth keeping).
+pub fn clip_capture_insert(history: &mut Vec<CapturedClip>, clip: CapturedClip) -> bool {
+    if clip.is_empty() {
+        return false;
+    }
+    let hash = clip.hash();
+    history.retain(|c| c.hash() != hash);
+    history.insert(0, clip);
+    history.truncate(25);
+    true
+}
+
+/// Merge the list Brim shows: captured entries first (they
+/// always work), then WinRT history items that are not the
+/// same copy as a captured one (matched by content hash or
+/// by kind + normalized preview, since a WinRT thumbnail's
+/// bytes differ from our captured PNG of the same image).
+/// When WinRT is allowed this surfaces pre-existing Win+V
+/// items; when denied, captured history alone still fills
+/// the page from the first copy onward.
+pub fn clip_merge(captured: &[CapturedClip], winrt: &[ClipItem]) -> Vec<ClipItem> {
+    let mut out: Vec<ClipItem> = captured.iter().map(|c| c.to_item()).collect();
+    let norm = |s: &str| {
+        s.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    };
+    for item in winrt {
+        let dup = out.iter().any(|o| {
+            (item.hash != 0 && o.hash == item.hash)
+                || (o.kind == item.kind
+                    && item.kind != ClipKind::Image
+                    && !item.preview.trim().is_empty()
+                    && norm(&o.preview) == norm(&item.preview))
+        });
+        if !dup {
+            out.push(item.clone());
+        }
+    }
+    out.truncate(25);
+    out
+}
+
 pub enum NotifCmd {
     Open { app_id: String, app: String },
     Dismiss(u32),
@@ -648,5 +792,137 @@ mod clip_logic_tests {
         assert!(!clip_is_pinned(&items[0], &pins));
         // Hash 0 never matches by hash (unknown content).
         assert!(!clip_is_pinned(&item("z", 0), &["x:0".to_string()]));
+    }
+    #[test]
+    fn capture_dedupes_and_moves_to_front() {
+        let mut h = Vec::new();
+        let a = CapturedClip {
+            text: Some("hello".into()),
+            ..Default::default()
+        };
+        let b = CapturedClip {
+            text: Some("world".into()),
+            ..Default::default()
+        };
+        assert!(clip_capture_insert(&mut h, a.clone()));
+        assert!(clip_capture_insert(&mut h, b));
+        assert!(clip_capture_insert(&mut h, a));
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].text.as_deref(), Some("hello"));
+        assert!(!clip_capture_insert(&mut h, CapturedClip::default()));
+        assert_eq!(h.len(), 2);
+    }
+    #[test]
+    fn capture_kinds_and_preview() {
+        let img = CapturedClip {
+            text: Some("alt".into()),
+            image_png: Some(vec![1, 2, 3]),
+            ..Default::default()
+        };
+        assert_eq!(img.kind(), ClipKind::Image);
+        let files = CapturedClip {
+            files: vec![r"C:\Users\x\a.txt".into()],
+            text: Some("a.txt".into()),
+            ..Default::default()
+        };
+        assert_eq!(files.kind(), ClipKind::Files);
+        assert_eq!(files.preview(), "a.txt");
+        assert_ne!(img.hash(), files.hash());
+        assert_eq!(img.to_item().id, format!("brim:{:x}", img.hash()));
+    }
+    #[test]
+    fn merge_suppresses_winrt_duplicates_but_keeps_old_items() {
+        let captured = vec![CapturedClip {
+            text: Some("Hello   world".into()),
+            ..Default::default()
+        }];
+        let winrt = vec![
+            ClipItem {
+                id: "w1".into(),
+                kind: ClipKind::Text,
+                preview: "hello world".into(),
+                hash: 99,
+                image_png: None,
+            },
+            ClipItem {
+                id: "w2".into(),
+                kind: ClipKind::Text,
+                preview: "older copy".into(),
+                hash: 98,
+                image_png: None,
+            },
+        ];
+        let merged = clip_merge(&captured, &winrt);
+        assert_eq!(merged.len(), 2);
+        assert!(merged[0].id.starts_with("brim:"));
+        assert_eq!(merged[1].id, "w2");
+    }
+    #[test]
+    fn capture_caps_at_25() {
+        let mut h = Vec::new();
+        for i in 0..30 {
+            clip_capture_insert(
+                &mut h,
+                CapturedClip {
+                    text: Some(format!("item {i}")),
+                    ..Default::default()
+                },
+            );
+        }
+        assert_eq!(h.len(), 25);
+        assert_eq!(h[0].text.as_deref(), Some("item 29"));
+    }
+    #[test]
+    fn synthetic_copy_sequence_simulation() {
+        // Simulate: copy text, copy image(+alt text), copy files,
+        // restore the text (listener re-captures it), pin image,
+        // delete files, clear.
+        let mut h: Vec<CapturedClip> = Vec::new();
+        clip_capture_insert(
+            &mut h,
+            CapturedClip {
+                text: Some("hello".into()),
+                ..Default::default()
+            },
+        );
+        clip_capture_insert(
+            &mut h,
+            CapturedClip {
+                text: Some("alt".into()),
+                image_png: Some(vec![137, 80, 78, 71, 1]),
+                ..Default::default()
+            },
+        );
+        clip_capture_insert(
+            &mut h,
+            CapturedClip {
+                files: vec![r"C:\x\a.zip".into()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(h.len(), 3);
+        assert_eq!(h[0].kind(), ClipKind::Files);
+        // Restore oldest (text): re-capture moves to front, no dup.
+        let restored = h[2].clone();
+        clip_capture_insert(&mut h, restored);
+        assert_eq!(h.len(), 3);
+        assert_eq!(h[0].text.as_deref(), Some("hello"));
+        // Pin the image; sorted view puts it first.
+        let items: Vec<ClipItem> = h.iter().map(|c| c.to_item()).collect();
+        let img = items.iter().find(|i| i.kind == ClipKind::Image).unwrap();
+        let sorted = clip_sorted(&items, &[clip_pin_key(img)]);
+        assert_eq!(sorted[0].kind, ClipKind::Image);
+        // Delete files entry by brim id hash.
+        let files_hash = format!(
+            "{:x}",
+            h.iter()
+                .find(|c| c.kind() == ClipKind::Files)
+                .unwrap()
+                .hash()
+        );
+        h.retain(|c| format!("{:x}", c.hash()) != files_hash);
+        assert_eq!(h.len(), 2);
+        h.clear();
+        assert!(h.is_empty());
     }
 }
