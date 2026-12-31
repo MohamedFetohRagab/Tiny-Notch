@@ -172,6 +172,8 @@ pub fn ui_icon(ui: &mut egui::Ui, icon: Icon, size: f32, color: egui::Color32) {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     /// Regression (31 Dec 2026 hang): first raster-icon draw
     /// deadlocked the UI thread (load_texture inside
     /// ctx.data_mut). Drawing must complete, twice (cold +
