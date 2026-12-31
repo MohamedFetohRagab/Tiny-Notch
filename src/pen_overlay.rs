@@ -19,16 +19,11 @@
 //!   hit-tested manually, so colors always switch
 //! - Esc or the Close button exits; right-drag erases
 
-/// Pen column icons v2 (31 Dec 2026: user called the first
-/// hand-drawn set ugly). Geometry is Lucide's (24x24 grid,
-/// 2-unit stroke, round caps/joins) expressed as polylines +
-/// circle outlines, rasterized with distance-based
-/// anti-aliasing in the overlay — same optical size and
-/// stroke weight for every icon. Pure data so bounds are
-/// unit-tested on Linux; the preview PNG is generated from
-/// these exact coordinates.
+/// Pen column icons v3 (31 Dec 2026: user rejected outline
+/// icon quality twice). Lucide outline glyphs as
+/// 96px alpha masks, same assets as the clipboard cards.
 pub mod pen_icons {
-    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
     pub enum Icon {
         Magnifier,
         Eraser,
@@ -37,74 +32,24 @@ pub mod pen_icons {
         Minus,
         Plus,
     }
-    pub type Segment = [(f32, f32); 2];
-    /// (segments, circles as (cx, cy, r)) in 24x24 space.
-    pub fn paths(icon: Icon) -> (Vec<Segment>, Vec<(f32, f32, f32)>) {
-        let seg = |a: (f32, f32), b: (f32, f32)| [a, b];
+
+    /// Lucide outline alpha masks (96px, white on transparent).
+    pub fn png(icon: Icon) -> &'static [u8] {
         match icon {
-            // Lucide "search": circle + handle.
-            Icon::Magnifier => (
-                vec![seg((21.0, 21.0), (16.65, 16.65))],
-                vec![(11.0, 11.0, 8.0)],
-            ),
-            // Lucide "eraser".
-            Icon::Eraser => (
-                vec![
-                    seg((7.0, 21.0), (2.7, 16.7)),
-                    seg((2.7, 16.7), (12.3, 7.1)),
-                    seg((12.3, 7.1), (15.7, 7.1)),
-                    seg((15.7, 7.1), (21.3, 12.7)),
-                    seg((21.3, 12.7), (13.0, 21.0)),
-                    seg((13.0, 21.0), (7.0, 21.0)),
-                    seg((22.0, 21.0), (7.0, 21.0)),
-                    seg((5.0, 11.0), (14.0, 20.0)),
-                ],
-                vec![],
-            ),
-            // Lucide "trash-2" (rounded bottom corners sampled).
-            Icon::Trash => (
-                vec![
-                    seg((3.0, 6.0), (21.0, 6.0)),
-                    seg((19.0, 6.0), (19.0, 19.0)),
-                    seg((19.0, 19.0), (18.4, 20.4)),
-                    seg((18.4, 20.4), (17.0, 21.0)),
-                    seg((17.0, 21.0), (7.0, 21.0)),
-                    seg((7.0, 21.0), (5.6, 20.4)),
-                    seg((5.6, 20.4), (5.0, 19.0)),
-                    seg((5.0, 19.0), (5.0, 6.0)),
-                    seg((8.0, 6.0), (8.0, 4.0)),
-                    seg((8.0, 4.0), (10.0, 2.0)),
-                    seg((10.0, 2.0), (14.0, 2.0)),
-                    seg((14.0, 2.0), (16.0, 4.0)),
-                    seg((16.0, 4.0), (16.0, 6.0)),
-                    seg((10.0, 11.0), (10.0, 17.0)),
-                    seg((14.0, 11.0), (14.0, 17.0)),
-                ],
-                vec![],
-            ),
-            // Lucide "x".
-            Icon::Close => (
-                vec![seg((18.0, 6.0), (6.0, 18.0)), seg((6.0, 6.0), (18.0, 18.0))],
-                vec![],
-            ),
-            Icon::Minus => (vec![seg((5.0, 12.0), (19.0, 12.0))], vec![]),
-            Icon::Plus => (
-                vec![
-                    seg((5.0, 12.0), (19.0, 12.0)),
-                    seg((12.0, 5.0), (12.0, 19.0)),
-                ],
-                vec![],
-            ),
+            Icon::Magnifier => crate::icon_masks::MAGNIFIER,
+            Icon::Eraser => crate::icon_masks::ERASER,
+            Icon::Trash => crate::icon_masks::TRASH,
+            Icon::Close => crate::icon_masks::CLOSE,
+            Icon::Minus => crate::icon_masks::MINUS,
+            Icon::Plus => crate::icon_masks::PLUS,
         }
     }
-    /// Stroke width in 24-grid units (Lucide default).
-    pub const STROKE: f32 = 2.0;
 
     #[cfg(test)]
     mod tests {
         use super::*;
         #[test]
-        fn all_icons_fit_the_24_grid() {
+        fn lucide_masks_decode_with_visible_alpha() {
             for icon in [
                 Icon::Magnifier,
                 Icon::Eraser,
@@ -113,19 +58,13 @@ pub mod pen_icons {
                 Icon::Minus,
                 Icon::Plus,
             ] {
-                let (segs, circles) = paths(icon);
-                assert!(!segs.is_empty() || !circles.is_empty());
-                for s in &segs {
-                    for (x, y) in s {
-                        assert!(
-                            (0.0..=24.0).contains(x) && (0.0..=24.0).contains(y),
-                            "{icon:?} {x} {y}"
-                        );
-                    }
-                }
-                for (cx, cy, r) in circles {
-                    assert!(cx - r >= 0.0 && cy - r >= 0.0 && cx + r <= 24.0 && cy + r <= 24.0);
-                }
+                let img = image::load_from_memory(png(icon))
+                    .expect("mask decodes")
+                    .to_rgba8();
+                assert_eq!(img.dimensions(), (96, 96));
+                assert_eq!(img.pixels().map(|p| p[3]).max().unwrap_or(0), 255);
+                // White glyph: DIB tinting relies on it.
+                assert!(img.pixels().filter(|p| p[3] > 200).all(|p| p[0] > 200));
             }
         }
     }
@@ -1000,11 +939,11 @@ mod imp {
         }
     }
 
-    /// Rasterize a pen_icons path with distance-based AA:
-    /// every pixel's coverage comes from its distance to the
-    /// nearest segment/circle, giving clean round caps and
-    /// joins at any DPI — the v1 stamp-along-line icons were
-    /// the ugly ones the user rejected.
+    /// Draw a Lucide outline icon mask into the DIB: decode
+    /// once (cached), bilinear-sample the 96px alpha mask at
+    /// the toolbar's DPI scale, tint with `ink`. Filled masks
+    /// stay clean at 22 logical px where outline strokes
+    /// looked wobbly (user rejected them twice).
     unsafe fn draw_icon(
         pen: &mut Pen,
         cx: i32,
@@ -1013,48 +952,52 @@ mod imp {
         ink: (u8, u8, u8),
         icon: super::pen_icons::Icon,
     ) {
-        let box_px = 22.0 * s; // icon box, logical px
-        let unit = box_px / 24.0;
-        let origin = (cx as f32 - box_px / 2.0, cy as f32 - box_px / 2.0);
-        let half_stroke = super::pen_icons::STROKE * unit / 2.0;
-        let (segs, circles) = super::pen_icons::paths(icon);
-        let map = |p: (f32, f32)| (origin.0 + p.0 * unit, origin.1 + p.1 * unit);
-        let segs: Vec<[(f32, f32); 2]> = segs.iter().map(|sg| [map(sg[0]), map(sg[1])]).collect();
-        let circles: Vec<(f32, f32, f32)> = circles
-            .iter()
-            .map(|&(x, y, r)| {
-                let c = map((x, y));
-                (c.0, c.1, r * unit)
-            })
-            .collect();
-        let dist_seg = |px: f32, py: f32, a: (f32, f32), b: (f32, f32)| -> f32 {
-            let (vx, vy) = (b.0 - a.0, b.1 - a.1);
-            let len2 = vx * vx + vy * vy;
-            let t = if len2 > 0.0 {
-                (((px - a.0) * vx + (py - a.1) * vy) / len2).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            (px - (a.0 + vx * t)).hypot(py - (a.1 + vy * t))
+        use std::collections::HashMap;
+        use std::sync::OnceLock;
+        static MASKS: OnceLock<HashMap<super::pen_icons::Icon, Vec<u8>>> = OnceLock::new();
+        let masks = MASKS.get_or_init(|| {
+            let mut m = HashMap::new();
+            for ic in [
+                super::pen_icons::Icon::Magnifier,
+                super::pen_icons::Icon::Eraser,
+                super::pen_icons::Icon::Trash,
+                super::pen_icons::Icon::Close,
+                super::pen_icons::Icon::Minus,
+                super::pen_icons::Icon::Plus,
+            ] {
+                if let Ok(img) = image::load_from_memory(super::pen_icons::png(ic)) {
+                    let rgba = img.to_rgba8();
+                    m.insert(ic, rgba.pixels().map(|p| p[3]).collect::<Vec<u8>>());
+                }
+            }
+            m
+        });
+        let Some(mask) = masks.get(&icon) else { return };
+        const N: f32 = 96.0;
+        let box_px = 23.0 * s;
+        let x0 = cx as f32 - box_px / 2.0;
+        let y0 = cy as f32 - box_px / 2.0;
+        let sample = |u: f32, v: f32| -> f32 {
+            // Bilinear over the alpha mask, u/v in 0..1.
+            let fx = (u * N - 0.5).clamp(0.0, N - 1.001);
+            let fy = (v * N - 0.5).clamp(0.0, N - 1.001);
+            let (ix, iy) = (fx as usize, fy as usize);
+            let (tx, ty) = (fx - ix as f32, fy - iy as f32);
+            let at = |x: usize, y: usize| mask[y * 96 + x] as f32;
+            let top = at(ix, iy) * (1.0 - tx) + at(ix + 1, iy) * tx;
+            let bot = at(ix, iy + 1) * (1.0 - tx) + at(ix + 1, iy + 1) * tx;
+            top * (1.0 - ty) + bot * ty
         };
-        let pad = half_stroke + 1.5;
-        let x0 = (origin.0 - pad).floor() as i32;
-        let x1 = (origin.0 + box_px + pad).ceil() as i32;
-        let y0 = (origin.1 - pad).floor() as i32;
-        let y1 = (origin.1 + box_px + pad).ceil() as i32;
-        for y in y0..=y1 {
-            for x in x0..=x1 {
-                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-                let mut d = f32::MAX;
-                for sg in &segs {
-                    d = d.min(dist_seg(px, py, sg[0], sg[1]));
+        for y in y0.floor() as i32..=(y0 + box_px).ceil() as i32 {
+            for x in x0.floor() as i32..=(x0 + box_px).ceil() as i32 {
+                let u = (x as f32 + 0.5 - x0) / box_px;
+                let v = (y as f32 + 0.5 - y0) / box_px;
+                if !(0.0..=1.0).contains(&u) || !(0.0..=1.0).contains(&v) {
+                    continue;
                 }
-                for &(ccx, ccy, r) in &circles {
-                    d = d.min(((px - ccx).hypot(py - ccy) - r).abs());
-                }
-                let coverage = (half_stroke + 0.5 - d).clamp(0.0, 1.0);
-                if coverage > 0.0 {
-                    put(pen, x, y, ink.0, ink.1, ink.2, (255.0 * coverage) as u8);
+                let a = sample(u, v);
+                if a > 2.0 {
+                    put(pen, x, y, ink.0, ink.1, ink.2, a as u8);
                 }
             }
         }

@@ -4,6 +4,7 @@ mod app;
 mod arabic;
 mod config;
 mod fonts;
+mod icon_masks;
 mod icons;
 mod icons_data;
 mod idle_gif;

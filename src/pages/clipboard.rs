@@ -137,18 +137,9 @@ pub fn ui(
     });
     ui.add_space(theme::SPACE_SM - 2.0);
 
-    // Status line (e.g. Windows denied Win+V access, so Brim
-    // records copies itself) — always visible, never a silent
-    // empty page.
-    if state.loaded && !state.diagnostic.is_empty() {
-        theme::label(
-            ui,
-            egui::RichText::new(&state.diagnostic)
-                .size(theme::TYPE_CAPTION)
-                .color(theme::warning()),
-        );
-        ui.add_space(theme::SPACE_XS);
-    }
+    // No status/diagnostic paragraph (31 Dec 2026 user
+    // request — the capture-mode explanation looked bad).
+    // Capture state stays in the log, not on the page.
     if state.items.is_empty() {
         let (title, body) = if !state.loaded {
             ("Loading…", "Reading clipboard")
@@ -188,7 +179,7 @@ pub fn ui(
                 }
                 let pinned = clip_is_pinned(item, &page.pins.keys);
                 let card_h = if item.kind == ClipKind::Image {
-                    64.0
+                    76.0
                 } else {
                     52.0
                 };
@@ -217,28 +208,47 @@ pub fn ui(
                 theme::focus_ring(ui.painter(), rect, theme::RADIUS_MEDIUM, &resp, accent);
 
                 // Kind icon / image thumbnail on the left.
-                let thumb_rect = egui::Rect::from_center_size(
-                    egui::pos2(rect.min.x + 30.0, rect.center().y),
-                    egui::vec2(44.0, card_h - 12.0),
-                );
+                let thumb_rect = if item.kind == ClipKind::Image {
+                    egui::Rect::from_min_size(
+                        egui::pos2(rect.min.x + 8.0, rect.min.y + 8.0),
+                        egui::vec2(92.0, card_h - 16.0),
+                    )
+                } else {
+                    egui::Rect::from_center_size(
+                        egui::pos2(rect.min.x + 30.0, rect.center().y),
+                        egui::vec2(44.0, card_h - 12.0),
+                    )
+                };
                 let mut drew_image = false;
                 if item.kind == ClipKind::Image {
                     if let Some(bytes) = &item.image_png {
                         if let Some(tex) = page.texture(ui.ctx(), &item.id, bytes) {
+                            // Rounded corners + cover crop
+                            // (31 Dec 2026: image is just the
+                            // rounded image, no label beside it).
                             let size = tex.size_vec2();
-                            let scale = (thumb_rect.width() / size.x)
-                                .min(thumb_rect.height() / size.y)
-                                .min(1.0);
-                            let draw_rect =
-                                egui::Rect::from_center_size(thumb_rect.center(), size * scale);
-                            ui.painter().image(
-                                tex.id(),
-                                draw_rect,
+                            let rect_aspect = thumb_rect.width() / thumb_rect.height();
+                            let img_aspect = size.x / size.y.max(1.0);
+                            let uv = if img_aspect > rect_aspect {
+                                let w = rect_aspect / img_aspect;
                                 egui::Rect::from_min_max(
-                                    egui::pos2(0.0, 0.0),
-                                    egui::pos2(1.0, 1.0),
-                                ),
-                                egui::Color32::WHITE,
+                                    egui::pos2((1.0 - w) / 2.0, 0.0),
+                                    egui::pos2((1.0 + w) / 2.0, 1.0),
+                                )
+                            } else {
+                                let h = img_aspect / rect_aspect;
+                                egui::Rect::from_min_max(
+                                    egui::pos2(0.0, (1.0 - h) / 2.0),
+                                    egui::pos2(1.0, (1.0 + h) / 2.0),
+                                )
+                            };
+                            ui.painter().add(
+                                egui::epaint::RectShape::filled(
+                                    thumb_rect,
+                                    theme::RADIUS_SMALL,
+                                    egui::Color32::WHITE,
+                                )
+                                .with_texture(tex.id(), uv),
                             );
                             drew_image = true;
                         }
@@ -258,33 +268,37 @@ pub fn ui(
                     icons::draw(ui.painter(), thumb_rect.center(), glyph, 17.0, accent);
                 }
 
-                // Preview: up to two lines, cropped.
+                // Preview: up to two lines, cropped. Image
+                // items show NO text at all — the rounded
+                // image speaks for itself (user request).
                 let text_rect = egui::Rect::from_min_max(
                     egui::pos2(rect.min.x + 60.0, rect.min.y + 7.0),
                     egui::pos2(rect.max.x - 76.0, rect.max.y - 5.0),
                 );
-                let preview = item
-                    .preview
-                    .lines()
-                    .map(|l| l.trim())
-                    .filter(|l| !l.is_empty())
-                    .take(2)
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                let mut text_ui = ui.new_child(
-                    egui::UiBuilder::new()
-                        .max_rect(text_rect)
-                        .layout(egui::Layout::top_down(egui::Align::Min)),
-                );
-                text_ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(crate::arabic::shape(&preview))
-                            .size(theme::TYPE_BODY)
-                            .color(theme::text()),
-                    )
-                    .truncate()
-                    .selectable(false),
-                );
+                if item.kind != ClipKind::Image {
+                    let preview = item
+                        .preview
+                        .lines()
+                        .map(|l| l.trim())
+                        .filter(|l| !l.is_empty())
+                        .take(2)
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    let mut text_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .max_rect(text_rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    text_ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(crate::arabic::shape(&preview))
+                                .size(theme::TYPE_BODY)
+                                .color(theme::text()),
+                        )
+                        .truncate()
+                        .selectable(false),
+                    );
+                }
 
                 // Pin + trash on the right, pointer cursor,
                 // trash warms red on hover (notification style).
@@ -308,7 +322,7 @@ pub fn ui(
                     ui.painter(),
                     pin_rect.center(),
                     icons::PIN,
-                    15.0,
+                    16.5,
                     if pinned {
                         accent
                     } else {
@@ -333,7 +347,7 @@ pub fn ui(
                     ui.painter(),
                     trash_rect.center(),
                     icons::TRASH,
-                    14.0,
+                    16.5,
                     theme::text_faint().lerp_to_gamma(theme::danger_soft(), trash_hover),
                 );
                 if trash_resp.clicked() {

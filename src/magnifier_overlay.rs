@@ -9,7 +9,7 @@
 //! (WC_MAGNIFIER control inside a topmost layered host window
 //! clipped to an ellipse), NOT screen capture + scaling.
 //! That means the lens always shows live content (video,
-//! animations, the magnified cursor), costs almost no CPU,
+//! animations), costs almost no CPU,
 //! captures nothing when closed, and cannot feed back on
 //! itself (the host is on the magnifier's exclude filter
 //! list). The host is click-through (WS_EX_TRANSPARENT), so
@@ -231,7 +231,13 @@ mod imp {
             WINDOW_EX_STYLE(0),
             WC_MAGNIFIER,
             w!("MagnifierWindow"),
-            WS_CHILD | WS_VISIBLE | WINDOW_STYLE(MS_SHOWMAGNIFIEDCURSOR as u32),
+            // Deliberately NO MS_SHOWMAGNIFIEDCURSOR: that style
+            // makes the control render a second, magnified copy
+            // of the cursor inside the lens, so he saw two mice
+            // moving (31 Dec 2026 retest). The single visible
+            // cursor is the real system cursor, reshaped to a
+            // magnifier glyph below, centered in the lens.
+            WS_CHILD | WS_VISIBLE,
             0,
             0,
             lens,
@@ -267,8 +273,9 @@ mod imp {
         // whatever the app under the mouse sets. The only way
         // to make it a magnifier everywhere is SetSystemCursor
         // for the standard cursor ids while the lens is open,
-        // restored with SPI_SETCURSORS on exit. The magnified
-        // cursor inside the lens then shows the same glyph.
+        // restored with SPI_SETCURSORS on exit. It is the ONLY
+        // cursor on screen: the control does not draw its own
+        // magnified copy (see window style above).
         set_magnifier_system_cursor(scale);
         let _ = ShowWindow(host, SW_SHOWNOACTIVATE);
 

@@ -63,6 +63,59 @@ pub fn battery(percent: Option<u8>, charging: bool) -> Icon {
 /// Each polyline is one egui line shape (round joins from the
 /// tessellator); v4 drew a filled circle at every flattened
 /// point, which is what made icons look fat at small sizes.
+/// Raster alpha-mask icons (Lucide outline, 96px,
+/// white on transparent, tinted at draw time). The user
+/// rejected the polyline pin/trash/clipboard twice: at
+/// 16-18px egui line tessellation + the thin optical stroke
+/// looked wobbly. A supersampled mask downscaled by the GPU
+/// stays clean at any DPI. Same assets in the pen column.
+fn raster_png(icon: Icon) -> Option<(&'static str, &'static [u8])> {
+    // Icon is a slice pointer; compare identity with the
+    // three card icons (all callers pass the constants).
+    if std::ptr::eq(icon, data::PIN) {
+        Some(("lucide-pin", crate::icon_masks::PIN))
+    } else if std::ptr::eq(icon, data::TRASH) {
+        Some(("lucide-trash", crate::icon_masks::TRASH))
+    } else if std::ptr::eq(icon, data::CLIPBOARD) {
+        Some(("lucide-clipboard", crate::icon_masks::CLIPBOARD))
+    } else {
+        None
+    }
+}
+
+fn draw_raster(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    name: &str,
+    png: &[u8],
+    size: f32,
+    color: egui::Color32,
+) -> bool {
+    let ctx = painter.ctx();
+    let id = egui::Id::new(("brim-raster-icon", name));
+    let tex: Option<egui::TextureHandle> = ctx.data_mut(|d| {
+        d.get_temp_mut_or_insert_with(id, || {
+            let img = image::load_from_memory(png).ok()?.to_rgba8();
+            let (w, h) = img.dimensions();
+            Some(ctx.load_texture(
+                name,
+                egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw()),
+                egui::TextureOptions::LINEAR,
+            ))
+        })
+        .clone()
+    });
+    let Some(tex) = tex else { return false };
+    let rect = egui::Rect::from_center_size(center, egui::vec2(size, size));
+    painter.add(egui::Shape::image(
+        tex.id(),
+        rect,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        color,
+    ));
+    true
+}
+
 pub fn draw(
     painter: &egui::Painter,
     center: egui::Pos2,
@@ -70,6 +123,12 @@ pub fn draw(
     size: f32,
     color: egui::Color32,
 ) {
+    if let Some((name, png)) = raster_png(icon) {
+        // Slight nudge up so optical size matches neighbors.
+        if draw_raster(painter, center, name, png, size * 1.12, color) {
+            return;
+        }
+    }
     let scale = size / 24.0;
     let origin = egui::pos2(center.x - 12.0 * scale, center.y - 12.0 * scale);
     let width = (1.55 * scale).clamp(0.9, 2.0);
