@@ -31,7 +31,9 @@ pub fn page_ui(ui: &mut egui::Ui, accent: egui::Color32) {
         ui.add_space(theme::SPACE_SM + 2.0);
         theme::label(
             ui,
-            theme::faint("Esc exits · right-drag erases · magnifier icon in the side column"),
+            theme::faint(
+                "Esc or middle-click exits · right-drag erases · magnifier in the side column",
+            ),
         );
     });
 }

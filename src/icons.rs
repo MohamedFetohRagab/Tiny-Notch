@@ -44,6 +44,7 @@ pub const SAFE: Icon = data::SAFE;
 pub const SEARCH: Icon = data::SEARCH;
 pub const CLIPBOARD: Icon = data::CLIPBOARD;
 pub const PIN: Icon = data::PIN;
+pub const NOTE: Icon = data::NOTE;
 
 /// Battery icon matching charge state.
 pub fn battery(percent: Option<u8>, charging: bool) -> Icon {
@@ -78,6 +79,8 @@ fn raster_png(icon: Icon) -> Option<(&'static str, &'static [u8])> {
         Some(("lucide-trash", crate::icon_masks::TRASH))
     } else if std::ptr::eq(icon, data::CLIPBOARD) {
         Some(("lucide-clipboard", crate::icon_masks::CLIPBOARD))
+    } else if std::ptr::eq(icon, data::NOTE) {
+        Some(("lucide-note", crate::icon_masks::NOTE))
     } else {
         None
     }

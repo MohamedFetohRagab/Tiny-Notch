@@ -68,7 +68,11 @@ pub fn spawn_clipboard(tx: Sender<ClipState>, rx: Receiver<ClipCmd>) {
         let mut tokens: Vec<i64> = Vec::new();
         let mut live: HashMap<String, ClipboardHistoryItem> = HashMap::new();
         let mut captured: Vec<CapturedClip> = Vec::new();
-        let mut winrt_items: Vec<ClipItem>;
+        // Deleted-content tombstones (1 Jan 2027): delete must
+        // stick even when the item is still the current
+        // clipboard / still in Win+V and gets re-read.
+        let mut tombstones: Vec<ClipTombstone> = Vec::new();
+        let mut winrt_items: Vec<ClipItem> = Vec::new();
         let mut winrt_diag: String;
         let mut history_enabled: bool;
         let mut listener: HWND = HWND::default();
@@ -101,7 +105,7 @@ pub fn spawn_clipboard(tx: Sender<ClipState>, rx: Receiver<ClipCmd>) {
         // Publish merged state; returns false if UI is gone.
         macro_rules! publish {
             () => {{
-                let items = clip_merge(&captured, &winrt_items);
+                let items = clip_merge_filtered(&captured, &winrt_items, &tombstones);
                 let diagnostic = if !winrt_diag.is_empty() {
                     winrt_diag.clone()
                 } else if items.is_empty() {
@@ -143,12 +147,17 @@ pub fn spawn_clipboard(tx: Sender<ClipState>, rx: Receiver<ClipCmd>) {
                         enabled = true;
                         tokens = register(&changed);
                         captured = crate::config::ClipboardHistory::load();
+                        tombstones = crate::config::ClipboardDeleted::load();
                         listener = unsafe { create_listener() };
                         // Capture whatever is on the clipboard
                         // right now, so the page is never empty
                         // when something was just copied.
                         if let Some(clip) = unsafe { capture_current(listener) } {
-                            if clip_capture_insert(&mut captured, clip) {
+                            // Refresh re-read: deleted content
+                            // still on the clipboard stays deleted.
+                            if !clip_is_tombstoned_captured(&tombstones, &clip)
+                                && clip_capture_insert(&mut captured, clip)
+                            {
                                 crate::config::ClipboardHistory::save(&captured);
                             }
                         }
@@ -180,7 +189,9 @@ pub fn spawn_clipboard(tx: Sender<ClipState>, rx: Receiver<ClipCmd>) {
                 Ok(ClipCmd::SetEnabled(true)) => {}
                 Ok(ClipCmd::Refresh) => {
                     if let Some(clip) = unsafe { capture_current(listener) } {
-                        if clip_capture_insert(&mut captured, clip) {
+                        if !clip_is_tombstoned_captured(&tombstones, &clip)
+                            && clip_capture_insert(&mut captured, clip)
+                        {
                             crate::config::ClipboardHistory::save(&captured);
                         }
                     }
@@ -193,6 +204,10 @@ pub fn spawn_clipboard(tx: Sender<ClipState>, rx: Receiver<ClipCmd>) {
                             .find(|c| format!("{:x}", c.hash()) == hex)
                             .cloned()
                         {
+                            // Picking it again un-deletes it.
+                            if clip_tombstone_clear_for(&mut tombstones, &clip) {
+                                crate::config::ClipboardDeleted::save(&tombstones);
+                            }
                             unsafe { restore_clip(&clip, listener) };
                             // Listener will re-capture it; dedupe
                             // moves it to front. Do it now too so
@@ -202,6 +217,16 @@ pub fn spawn_clipboard(tx: Sender<ClipState>, rx: Receiver<ClipCmd>) {
                             crate::config::ClipboardHistory::save(&captured);
                         }
                     } else if let Some(item) = live.get(&id) {
+                        let before = tombstones.len();
+                        tombstones.retain(|t| {
+                            !winrt_items
+                                .iter()
+                                .find(|i| i.id == id)
+                                .is_some_and(|i| t.matches_item(i))
+                        });
+                        if tombstones.len() != before {
+                            crate::config::ClipboardDeleted::save(&tombstones);
+                        }
                         match Clipboard::SetHistoryItemAsContent(item) {
                             Ok(SetHistoryItemAsContentStatus::Success) => {}
                             Ok(other) => crate::log::warn(&format!(
@@ -214,22 +239,102 @@ pub fn spawn_clipboard(tx: Sender<ClipState>, rx: Receiver<ClipCmd>) {
                     changed.store(true, Ordering::Relaxed);
                 }
                 Ok(ClipCmd::Delete(id)) => {
+                    // Delete must sync to Windows (1 Jan 2027
+                    // report: item came back because it was
+                    // still in Windows clipboard/history).
+                    // 1) Tombstone every identity of the item so
+                    //    refresh/merge can never re-add it.
+                    // 2) Delete matching WinRT history items
+                    //    when the API allows it.
+                    // 3) If it is the current clipboard content,
+                    //    clear the clipboard so it is not
+                    //    re-captured and paste no longer yields it.
+                    let mut deleted: Vec<CapturedClip> = Vec::new();
                     if let Some(hex) = id.strip_prefix("brim:") {
+                        if let Some(clip) = captured
+                            .iter()
+                            .find(|c| format!("{:x}", c.hash()) == hex)
+                            .cloned()
+                        {
+                            clip_tombstone_add(&mut tombstones, clip.tombstone());
+                            deleted.push(clip);
+                        }
                         captured.retain(|c| format!("{:x}", c.hash()) != hex);
-                        crate::config::ClipboardHistory::save(&captured);
-                    } else if let Some(item) = live.get(&id) {
-                        if let Err(e) = Clipboard::DeleteItemFromHistory(item) {
-                            crate::log::warn(&format!("clipboard delete failed: {e}"));
+                    } else if let Some(item) = winrt_items.iter().find(|i| i.id == id).cloned() {
+                        clip_tombstone_add(&mut tombstones, clip_item_tombstone(&item));
+                        // Also drop any captured twin.
+                        let twins: Vec<CapturedClip> = captured
+                            .iter()
+                            .filter(|c| {
+                                tombstones
+                                    .iter()
+                                    .any(|t| t.matches_captured(c) && t.matches_item(&item))
+                            })
+                            .cloned()
+                            .collect();
+                        for twin in &twins {
+                            clip_tombstone_add(&mut tombstones, twin.tombstone());
+                        }
+                        deleted.extend(twins);
+                        captured.retain(|c| !clip_is_tombstoned_captured(&tombstones, c));
+                    }
+                    // WinRT: delete every live item matching a
+                    // tombstone for this content (the captured
+                    // twin's Win+V entry included).
+                    let doomed: Vec<String> = winrt_items
+                        .iter()
+                        .filter(|i| clip_is_tombstoned_item(&tombstones, i))
+                        .map(|i| i.id.clone())
+                        .collect();
+                    for wid in doomed {
+                        if let Some(item) = live.get(&wid) {
+                            if let Err(e) = Clipboard::DeleteItemFromHistory(item) {
+                                crate::log::warn(&format!(
+                                    "clipboard DeleteItemFromHistory failed (tombstone keeps it out of Brim): {e}"
+                                ));
+                            }
                         }
                     }
+                    // Current clipboard still holding deleted
+                    // content? Clear it.
+                    if let Some(current) = unsafe { capture_current(listener) } {
+                        if clip_is_tombstoned_captured(&tombstones, &current)
+                            || deleted.iter().any(|d| d.hash() == current.hash())
+                        {
+                            unsafe { clear_current_clipboard(listener) };
+                        }
+                    }
+                    crate::config::ClipboardHistory::save(&captured);
+                    crate::config::ClipboardDeleted::save(&tombstones);
                     changed.store(true, Ordering::Relaxed);
                 }
                 Ok(ClipCmd::ClearAll) => {
+                    // Tombstone everything currently shown so a
+                    // refresh/merge cannot resurrect it, clear
+                    // Windows history when allowed, and clear
+                    // the current clipboard.
+                    for clip in &captured {
+                        clip_tombstone_add(&mut tombstones, clip.tombstone());
+                    }
+                    for item in &winrt_items {
+                        clip_tombstone_add(&mut tombstones, clip_item_tombstone(item));
+                    }
                     captured.clear();
                     crate::config::ClipboardHistory::save(&captured);
-                    // Also clear Windows' own list when allowed
-                    // (same semantics as Win+V "Clear all").
-                    let _ = Clipboard::ClearHistory();
+                    crate::config::ClipboardDeleted::save(&tombstones);
+                    // Same semantics as Win+V "Clear all" when
+                    // the API allows it; denied = tombstones
+                    // still keep Brim empty.
+                    if let Err(e) = Clipboard::ClearHistory() {
+                        crate::log::warn(&format!(
+                            "clipboard ClearHistory failed (tombstones keep Brim clear): {e}"
+                        ));
+                    }
+                    if let Some(current) = unsafe { capture_current(listener) } {
+                        if clip_is_tombstoned_captured(&tombstones, &current) {
+                            unsafe { clear_current_clipboard(listener) };
+                        }
+                    }
                     changed.store(true, Ordering::Relaxed);
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return,
@@ -240,6 +345,13 @@ pub fn spawn_clipboard(tx: Sender<ClipState>, rx: Receiver<ClipCmd>) {
             // A copy happened somewhere in Windows: capture it.
             if CLIP_UPDATE.swap(false, Ordering::Relaxed) {
                 if let Some(clip) = unsafe { capture_current(listener) } {
+                    // Genuine new copy event: re-copying deleted
+                    // content brings it back (clears tombstone).
+                    // Our own restore also lands here, already
+                    // un-tombstoned in the Use handler.
+                    if clip_tombstone_clear_for(&mut tombstones, &clip) {
+                        crate::config::ClipboardDeleted::save(&tombstones);
+                    }
                     if clip_capture_insert(&mut captured, clip) {
                         crate::config::ClipboardHistory::save(&captured);
                     }
@@ -304,6 +416,29 @@ unsafe fn create_listener() -> windows::Win32::Foundation::HWND {
             HWND::default()
         }
     }
+}
+
+/// Empty the current Windows clipboard (delete/clear sync):
+/// deleted content must not remain pasteable or be
+/// re-captured on the next refresh.
+#[cfg(windows)]
+unsafe fn clear_current_clipboard(owner: windows::Win32::Foundation::HWND) {
+    use windows::Win32::System::DataExchange::*;
+    for _ in 0..10 {
+        if OpenClipboard(if owner.is_invalid() {
+            None
+        } else {
+            Some(owner)
+        })
+        .is_ok()
+        {
+            let _ = EmptyClipboard();
+            let _ = CloseClipboard();
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    crate::log::warn("clipboard clear: OpenClipboard failed");
 }
 
 /// Read every restorable format currently on the clipboard.

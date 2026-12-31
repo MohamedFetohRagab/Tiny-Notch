@@ -94,6 +94,9 @@ mod imp {
         true
     }
     pub fn beep() {}
+    pub fn local_utc_offset_secs() -> i64 {
+        0
+    }
 
     pub fn pick_program() -> Option<String> {
         None

@@ -29,13 +29,23 @@ pub(super) enum Peek {
     Timer {
         text: String,
     },
+    /// Quick Notes reminder (own variant so a disabled
+    /// Notes page gates it; snooze needs the note id).
+    Note {
+        id: u64,
+        title: String,
+    },
 }
 
 impl Peek {
     pub(super) fn is_hud(&self) -> bool {
         matches!(
             self,
-            Peek::Volume { .. } | Peek::Brightness { .. } | Peek::Text { .. } | Peek::Timer { .. }
+            Peek::Volume { .. }
+                | Peek::Brightness { .. }
+                | Peek::Text { .. }
+                | Peek::Timer { .. }
+                | Peek::Note { .. }
         )
     }
 }

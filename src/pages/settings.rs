@@ -24,6 +24,7 @@ pub fn ui(ui: &mut egui::Ui, cfg: &mut Config, accent: egui::Color32) -> bool {
                     (icons::GRID, "Shortcuts", &mut cfg.show_shortcuts),
                     (icons::SAFE, "Shelf", &mut cfg.show_shelf),
                     (icons::CLIPBOARD, "Clipboard", &mut cfg.show_clipboard),
+                    (icons::NOTE, "Notes", &mut cfg.show_notes),
                 ];
                 let last = rows.len() - 1;
                 for (i, (glyph, label, flag)) in rows.into_iter().enumerate() {

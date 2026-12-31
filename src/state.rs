@@ -1,3 +1,32 @@
+/// Screen-tool (pen / magnifier) visibility gate (1 Jan 2027
+/// user request): while drawing or using the lens, the notch
+/// itself retracts fully upward; when the tool closes it
+/// comes back. Overlays set this; the app polls it each frame.
+static SCREEN_TOOL_ACTIVE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+pub fn set_screen_tool_active(active: bool) {
+    SCREEN_TOOL_ACTIVE.store(active, std::sync::atomic::Ordering::SeqCst);
+}
+pub fn screen_tool_active() -> bool {
+    SCREEN_TOOL_ACTIVE.load(std::sync::atomic::Ordering::SeqCst)
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ToolTransition {
+    HideNotch,
+    RestoreNotch,
+    None,
+}
+/// Pure transition logic (tested): hide once when a tool
+/// opens, restore once when it closes, nothing in between —
+/// so the notch can never get stuck hidden or fight hover.
+pub fn tool_transition(was_active: bool, now_active: bool) -> ToolTransition {
+    match (was_active, now_active) {
+        (false, true) => ToolTransition::HideNotch,
+        (true, false) => ToolTransition::RestoreNotch,
+        _ => ToolTransition::None,
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct MediaState {
     pub has_session: bool,
@@ -370,6 +399,236 @@ pub fn clip_merge(captured: &[CapturedClip], winrt: &[ClipItem]) -> Vec<ClipItem
     }
     out.truncate(25);
     out
+}
+
+/// Deleted-clipboard tombstones (1 Jan 2027 user report:
+/// deleting in Brim did not stick — the item came back on
+/// refresh because it was still the current Windows
+/// clipboard / still in Win+V, and Brim re-read it).
+/// A tombstone remembers a deleted copy by every identity
+/// it can reappear under: captured-entry hash, text hash,
+/// file-paths hash, image hash, and kind + normalized
+/// preview (WinRT items hash differently from captures).
+/// Refresh/enable re-reads and WinRT merges skip tombstoned
+/// content; a genuine new copy event clears the tombstone,
+/// so copying the same thing again brings it back.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct ClipTombstone {
+    pub hashes: Vec<u64>,
+    pub kind: Option<ClipKind>,
+    pub preview_norm: String,
+}
+
+pub fn clip_preview_norm(s: &str) -> String {
+    s.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+impl CapturedClip {
+    /// Every hash this copy could be identified by elsewhere.
+    pub fn identity_hashes(&self) -> Vec<u64> {
+        let mut out = vec![self.hash()];
+        if let Some(t) = &self.text {
+            if !t.trim().is_empty() {
+                out.push(art_hash(t.as_bytes()));
+            }
+        }
+        if !self.files.is_empty() {
+            out.push(art_hash(self.files.join("\n").as_bytes()));
+        }
+        if let Some(i) = &self.image_png {
+            out.push(art_hash(i));
+        }
+        out.retain(|h| *h != 0);
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+    pub fn tombstone(&self) -> ClipTombstone {
+        ClipTombstone {
+            hashes: self.identity_hashes(),
+            kind: Some(self.kind()),
+            preview_norm: clip_preview_norm(&self.preview()),
+        }
+    }
+}
+
+pub fn clip_item_tombstone(item: &ClipItem) -> ClipTombstone {
+    ClipTombstone {
+        hashes: if item.hash != 0 {
+            vec![item.hash]
+        } else {
+            Vec::new()
+        },
+        kind: Some(item.kind),
+        preview_norm: clip_preview_norm(&item.preview),
+    }
+}
+
+impl ClipTombstone {
+    fn preview_matches(&self, kind: ClipKind, preview: &str) -> bool {
+        // Image previews are all the word "Image" — never
+        // match on that alone.
+        kind != ClipKind::Image
+            && self.kind == Some(kind)
+            && !self.preview_norm.is_empty()
+            && self.preview_norm == clip_preview_norm(preview)
+    }
+    pub fn matches_captured(&self, clip: &CapturedClip) -> bool {
+        let ids = clip.identity_hashes();
+        self.hashes.iter().any(|h| ids.contains(h))
+            || self.preview_matches(clip.kind(), &clip.preview())
+    }
+    pub fn matches_item(&self, item: &ClipItem) -> bool {
+        (item.hash != 0 && self.hashes.contains(&item.hash))
+            || self.preview_matches(item.kind, &item.preview)
+    }
+    fn merge_from(&mut self, other: ClipTombstone) {
+        for h in other.hashes {
+            if h != 0 && !self.hashes.contains(&h) {
+                self.hashes.push(h);
+            }
+        }
+        if self.preview_norm.is_empty() {
+            self.preview_norm = other.preview_norm;
+        }
+        if self.kind.is_none() {
+            self.kind = other.kind;
+        }
+    }
+}
+
+/// Add (or enrich) a tombstone, newest first, capped.
+pub fn clip_tombstone_add(list: &mut Vec<ClipTombstone>, tomb: ClipTombstone) {
+    if tomb.hashes.is_empty() && tomb.preview_norm.is_empty() {
+        return;
+    }
+    // Enrich an existing tombstone for the same content
+    // instead of stacking duplicates.
+    for existing in list.iter_mut() {
+        let overlap = existing.hashes.iter().any(|h| tomb.hashes.contains(h))
+            || (!existing.preview_norm.is_empty()
+                && existing.preview_norm == tomb.preview_norm
+                && existing.kind == tomb.kind
+                && tomb.kind != Some(ClipKind::Image));
+        if overlap {
+            existing.merge_from(tomb);
+            return;
+        }
+    }
+    list.insert(0, tomb);
+    list.truncate(100);
+}
+
+pub fn clip_is_tombstoned_captured(list: &[ClipTombstone], clip: &CapturedClip) -> bool {
+    list.iter().any(|t| t.matches_captured(clip))
+}
+pub fn clip_is_tombstoned_item(list: &[ClipTombstone], item: &ClipItem) -> bool {
+    list.iter().any(|t| t.matches_item(item))
+}
+/// A genuine new copy clears its tombstone (re-copying the
+/// same content after deleting it brings it back).
+pub fn clip_tombstone_clear_for(list: &mut Vec<ClipTombstone>, clip: &CapturedClip) -> bool {
+    let before = list.len();
+    list.retain(|t| !t.matches_captured(clip));
+    list.len() != before
+}
+/// Merge with tombstones applied: deleted content never
+/// reappears from captured store or WinRT merge.
+pub fn clip_merge_filtered(
+    captured: &[CapturedClip],
+    winrt: &[ClipItem],
+    tombstones: &[ClipTombstone],
+) -> Vec<ClipItem> {
+    let captured: Vec<CapturedClip> = captured
+        .iter()
+        .filter(|c| !clip_is_tombstoned_captured(tombstones, c))
+        .cloned()
+        .collect();
+    let winrt: Vec<ClipItem> = winrt
+        .iter()
+        .filter(|i| !clip_is_tombstoned_item(tombstones, i))
+        .cloned()
+        .collect();
+    clip_merge(&captured, &winrt)
+}
+
+/// Quick Notes (1 Jan 2027): clean cards in the notch, editor
+/// expands with the notch at the top (user correction: not
+/// middle of screen), optional reminder alarm.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Note {
+    pub id: u64,
+    pub title: String,
+    pub body: String,
+    pub pinned: bool,
+    /// Unix seconds; None = no reminder.
+    pub reminder_unix: Option<i64>,
+    pub updated_unix: i64,
+}
+pub fn notes_sorted(notes: &[Note]) -> Vec<Note> {
+    let mut out = notes.to_vec();
+    out.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then(b.updated_unix.cmp(&a.updated_unix))
+            .then(b.id.cmp(&a.id))
+    });
+    out
+}
+/// Notes whose reminder is due at `now` (fires once: caller
+/// clears the reminder after firing).
+pub fn notes_due(notes: &[Note], now_unix: i64) -> Vec<Note> {
+    notes
+        .iter()
+        .filter(|n| n.reminder_unix.is_some_and(|t| t <= now_unix))
+        .cloned()
+        .collect()
+}
+pub fn note_next_reminder(notes: &[Note], now_unix: i64) -> Option<i64> {
+    notes
+        .iter()
+        .filter_map(|n| n.reminder_unix)
+        .filter(|t| *t > now_unix)
+        .min()
+}
+/// Days since unix epoch for a civil date (Howard Hinnant
+/// algorithm), pure + tested. For reminder date parsing.
+pub fn civil_to_days(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = ((m + 9) % 12) as i64;
+    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+/// Parse "YYYY-MM-DD HH:MM" as local wall time, given the
+/// local UTC offset in seconds. None on garbage.
+pub fn parse_reminder_local(text: &str, utc_offset_secs: i64) -> Option<i64> {
+    let (date, time) = text.trim().split_once(' ')?;
+    let mut dp = date.split('-');
+    let y: i64 = dp.next()?.parse().ok()?;
+    let m: u32 = dp.next()?.parse().ok()?;
+    let d: u32 = dp.next()?.parse().ok()?;
+    if dp.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+        return None;
+    }
+    let mut tp = time.split(':');
+    let hh: i64 = tp.next()?.parse().ok()?;
+    let mm: i64 = tp.next()?.parse().ok()?;
+    if tp.next().is_some() || !(0..24).contains(&hh) || !(0..60).contains(&mm) {
+        return None;
+    }
+    Some(civil_to_days(y, m, d) * 86400 + hh * 3600 + mm * 60 - utc_offset_secs)
+}
+pub fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 pub enum NotifCmd {
@@ -924,5 +1183,137 @@ mod clip_logic_tests {
         assert_eq!(h.len(), 2);
         h.clear();
         assert!(h.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tombstone_and_tool_tests {
+    use super::*;
+    fn text_clip(t: &str) -> CapturedClip {
+        CapturedClip {
+            text: Some(t.into()),
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn tool_transition_hides_and_restores_once() {
+        assert_eq!(tool_transition(false, true), ToolTransition::HideNotch);
+        assert_eq!(tool_transition(true, true), ToolTransition::None);
+        assert_eq!(tool_transition(true, false), ToolTransition::RestoreNotch);
+        assert_eq!(tool_transition(false, false), ToolTransition::None);
+    }
+    #[test]
+    fn deleted_item_stays_deleted_on_refresh_and_winrt_merge() {
+        // Delete "hello" (still current clipboard + in Win+V),
+        // then refresh re-reads it and WinRT merge offers it
+        // under a different hash: neither may bring it back.
+        let clip = text_clip("hello world");
+        let mut tombs = Vec::new();
+        clip_tombstone_add(&mut tombs, clip.tombstone());
+        assert!(clip_is_tombstoned_captured(&tombs, &clip));
+        let winrt = vec![ClipItem {
+            id: "w1".into(),
+            kind: ClipKind::Text,
+            preview: "Hello   world".into(),
+            hash: 424242,
+            image_png: None,
+        }];
+        assert!(clip_is_tombstoned_item(&tombs, &winrt[0]));
+        assert!(clip_merge_filtered(&[clip.clone()], &winrt, &tombs).is_empty());
+        // Other content unaffected.
+        let other = text_clip("something else");
+        assert!(!clip_is_tombstoned_captured(&tombs, &other));
+        assert_eq!(clip_merge_filtered(&[other], &winrt, &tombs).len(), 1);
+    }
+    #[test]
+    fn recopy_after_delete_brings_it_back() {
+        let clip = text_clip("copy me again");
+        let mut tombs = Vec::new();
+        clip_tombstone_add(&mut tombs, clip.tombstone());
+        assert!(clip_is_tombstoned_captured(&tombs, &clip));
+        // Genuine new copy event clears the tombstone.
+        assert!(clip_tombstone_clear_for(&mut tombs, &clip));
+        assert!(!clip_is_tombstoned_captured(&tombs, &clip));
+        let mut h = Vec::new();
+        assert!(clip_capture_insert(&mut h, clip));
+        assert_eq!(h.len(), 1);
+    }
+    #[test]
+    fn image_tombstone_matches_by_hash_not_label() {
+        let img = CapturedClip {
+            image_png: Some(vec![137, 80, 78, 71, 9]),
+            ..Default::default()
+        };
+        let mut tombs = Vec::new();
+        clip_tombstone_add(&mut tombs, img.tombstone());
+        assert!(clip_is_tombstoned_captured(&tombs, &img));
+        // A different image (same "Image" preview) survives.
+        let other = CapturedClip {
+            image_png: Some(vec![137, 80, 78, 71, 10]),
+            ..Default::default()
+        };
+        assert!(!clip_is_tombstoned_captured(&tombs, &other));
+    }
+    #[test]
+    fn clear_all_tombstones_block_everything_until_recopy() {
+        let a = text_clip("aaa");
+        let b = text_clip("bbb");
+        let mut tombs = Vec::new();
+        clip_tombstone_add(&mut tombs, a.tombstone());
+        clip_tombstone_add(&mut tombs, b.tombstone());
+        assert!(clip_merge_filtered(&[a.clone(), b.clone()], &[], &tombs).is_empty());
+        clip_tombstone_clear_for(&mut tombs, &a);
+        let merged = clip_merge_filtered(&[a, b], &[], &tombs);
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].preview, "aaa");
+    }
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+    fn note(id: u64, pinned: bool, updated: i64, reminder: Option<i64>) -> Note {
+        Note {
+            id,
+            title: format!("n{id}"),
+            body: String::new(),
+            pinned,
+            reminder_unix: reminder,
+            updated_unix: updated,
+        }
+    }
+    #[test]
+    fn notes_pinned_first_then_newest() {
+        let sorted = notes_sorted(&[
+            note(1, false, 300, None),
+            note(2, true, 100, None),
+            note(3, false, 200, None),
+        ]);
+        assert_eq!(
+            sorted.iter().map(|n| n.id).collect::<Vec<_>>(),
+            vec![2, 1, 3]
+        );
+    }
+    #[test]
+    fn due_and_next_reminder() {
+        let notes = vec![
+            note(1, false, 0, Some(100)),
+            note(2, false, 0, Some(500)),
+            note(3, false, 0, None),
+        ];
+        assert_eq!(notes_due(&notes, 100).len(), 1);
+        assert_eq!(notes_due(&notes, 99).len(), 0);
+        assert_eq!(note_next_reminder(&notes, 100), Some(500));
+        assert_eq!(note_next_reminder(&notes, 500), None);
+    }
+    #[test]
+    fn reminder_parse_local() {
+        // 2027-01-01 09:00 Cairo (UTC+2) = 07:00 UTC.
+        let t = parse_reminder_local("2027-01-01 09:00", 2 * 3600).unwrap();
+        assert_eq!(t, civil_to_days(2027, 1, 1) * 86400 + 7 * 3600);
+        assert_eq!(civil_to_days(1970, 1, 1), 0);
+        assert_eq!(parse_reminder_local("garbage", 0), None);
+        assert_eq!(parse_reminder_local("2027-13-01 09:00", 0), None);
+        assert_eq!(parse_reminder_local("2027-01-01 25:00", 0), None);
     }
 }

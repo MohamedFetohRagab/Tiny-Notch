@@ -158,16 +158,25 @@ mod imp {
         if PEN_OPEN.swap(true, Ordering::SeqCst) {
             return; // already open
         }
+        // Notch retracts fully while drawing (1 Jan 2027).
+        crate::state::set_screen_tool_active(true);
         std::thread::spawn(|| unsafe {
-            run();
+            let open_lens = run();
             PEN_OPEN.store(false, Ordering::SeqCst);
+            if open_lens {
+                // Lens keeps the notch hidden; it restores
+                // the notch when it exits (or returns here).
+                crate::magnifier_overlay::open();
+            } else {
+                crate::state::set_screen_tool_active(false);
+            }
         });
     }
 
-    unsafe fn run() {
+    unsafe fn run() -> bool {
         use windows::Win32::System::LibraryLoader::GetModuleHandleW;
         let Ok(hmodule) = GetModuleHandleW(None) else {
-            return;
+            return false;
         };
         let hinstance: HINSTANCE = hmodule.into();
         let class_name = w!("TinyNotchPen");
@@ -210,7 +219,7 @@ mod imp {
             CreateDIBSection(Some(screen_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0)
         else {
             let _ = ReleaseDC(None, screen_dc);
-            return;
+            return false;
         };
         let dc = CreateCompatibleDC(Some(screen_dc));
         let old_bitmap = SelectObject(dc, bitmap.into());
@@ -276,7 +285,7 @@ mod imp {
             Ok(hwnd) => hwnd,
             Err(_) => {
                 cleanup(pen_ptr);
-                return;
+                return false;
             }
         };
         (*pen_ptr).hwnd = hwnd;
@@ -293,9 +302,7 @@ mod imp {
             DispatchMessageW(&msg);
         }
         cleanup(pen_ptr);
-        if OPEN_LENS_AFTER_CLOSE.swap(false, Ordering::SeqCst) {
-            crate::magnifier_overlay::open();
-        }
+        OPEN_LENS_AFTER_CLOSE.swap(false, Ordering::SeqCst)
     }
 
     unsafe fn cleanup(pen_ptr: *mut Pen) {
@@ -338,6 +345,14 @@ mod imp {
                 if wparam.0 == VK_ESCAPE.0 as usize {
                     let _ = DestroyWindow(hwnd);
                 }
+                LRESULT(0)
+            }
+            WM_MBUTTONDOWN => {
+                // Scroll-wheel click closes the pen completely,
+                // same as Esc (1 Jan 2027 user request: faster
+                // from the mouse). Swallowed here so it never
+                // reaches the app underneath.
+                let _ = DestroyWindow(hwnd);
                 LRESULT(0)
             }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN => {

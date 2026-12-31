@@ -25,6 +25,20 @@ pub fn clock_parts(format: &str) -> String {
     format_hm(t.wHour, t.wMinute, twelve)
 }
 
+/// Local UTC offset in seconds (for note reminder parsing):
+/// local wall time as-if-UTC minus actual unix time.
+pub fn local_utc_offset_secs() -> i64 {
+    use windows::Win32::System::SystemInformation::GetLocalTime;
+    let t = unsafe { GetLocalTime() };
+    let local_as_utc = crate::state::civil_to_days(t.wYear as i64, t.wMonth as u32, t.wDay as u32)
+        * 86400
+        + t.wHour as i64 * 3600
+        + t.wMinute as i64 * 60
+        + t.wSecond as i64;
+    // Round to nearest minute (offsets are minute-aligned).
+    ((local_as_utc - crate::state::now_unix()) as f64 / 60.0).round() as i64 * 60
+}
+
 pub fn start_with_windows_enabled() -> bool {
     use windows::Win32::System::Registry::*;
     unsafe {

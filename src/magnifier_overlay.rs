@@ -104,9 +104,17 @@ mod imp {
         QUIT.store(false, Ordering::SeqCst);
         RETURN_TO_PEN.store(false, Ordering::SeqCst);
         ZOOM_TENTHS.store(20, Ordering::SeqCst);
+        // Notch stays retracted while the lens is up.
+        crate::state::set_screen_tool_active(true);
         std::thread::spawn(|| unsafe {
-            run();
+            let return_to_pen = run();
             LENS_OPEN.store(false, Ordering::SeqCst);
+            if return_to_pen {
+                // Pen keeps the notch hidden until it closes.
+                crate::pen_overlay::open();
+            } else {
+                crate::state::set_screen_tool_active(false);
+            }
         });
     }
 
@@ -166,10 +174,10 @@ mod imp {
         DefWindowProcW(hwnd, msg, wparam, lparam)
     }
 
-    unsafe fn run() {
+    unsafe fn run() -> bool {
         if !MagInitialize().as_bool() {
             crate::log::warn("magnifier: MagInitialize failed");
-            return;
+            return false;
         }
         let screen_dc = GetDC(None);
         let dpi = GetDeviceCaps(Some(screen_dc), LOGPIXELSX) as f32;
@@ -185,7 +193,7 @@ mod imp {
         // taskbar button. The magnifier control is its child.
         let Ok(hmodule) = windows::Win32::System::LibraryLoader::GetModuleHandleW(None) else {
             let _ = MagUninitialize();
-            return;
+            return false;
         };
         let hinstance: HINSTANCE = hmodule.into();
         let class_name = w!("TinyNotchMagnifierHost");
@@ -218,7 +226,7 @@ mod imp {
             Err(e) => {
                 crate::log::warn(&format!("magnifier: host window failed: {e}"));
                 let _ = MagUninitialize();
-                return;
+                return false;
             }
         };
         // Layered host at full opacity; the ellipse region is
@@ -252,7 +260,7 @@ mod imp {
                 crate::log::warn(&format!("magnifier: control failed: {e}"));
                 let _ = DestroyWindow(host);
                 let _ = MagUninitialize();
-                return;
+                return false;
             }
         };
         // Never magnify ourselves (feedback loop).
@@ -335,9 +343,7 @@ mod imp {
         }
         let _ = DestroyWindow(host);
         let _ = MagUninitialize();
-        if RETURN_TO_PEN.swap(false, Ordering::SeqCst) {
-            crate::pen_overlay::open();
-        }
+        RETURN_TO_PEN.swap(false, Ordering::SeqCst)
     }
 
     /// Draw a clean magnifier cursor (white ring + handle with

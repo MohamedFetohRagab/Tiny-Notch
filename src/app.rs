@@ -66,6 +66,7 @@ pub struct NotchApp {
     clip_rx: Receiver<ClipState>,
     clip_cmd: Sender<ClipCmd>,
     clip_page: pages::clipboard::ClipPageState,
+    notes: pages::notes::NotesState,
     /// Last show_clipboard value sent to the worker; None
     /// forces the first frame to apply the saved config
     /// (disabled page = worker does no background work).
@@ -74,6 +75,10 @@ pub struct NotchApp {
     /// mouse leaves the top zone, so it does not bounce back.
     retract_suppress: bool,
     manual_retract: bool,
+    /// Pen/magnifier screen tool was up last frame: notch
+    /// retracts fully while it is, restores when it closes
+    /// (1 Jan 2027 user request).
+    tool_was_active: bool,
     mascot_tex: Option<egui::TextureHandle>,
     /// v19 user idle GIF (frames + timing), reloaded when
     /// cfg.idle_gif_version changes; idle_since drives playback.
@@ -258,9 +263,11 @@ impl NotchApp {
             clip_rx,
             clip_cmd,
             clip_page: pages::clipboard::ClipPageState::default(),
+            notes: pages::notes::NotesState::default(),
             clip_enabled_sent: None,
             retract_suppress: false,
             manual_retract: false,
+            tool_was_active: false,
             mascot_tex: None,
             idle_gif: None,
             idle_gif_loaded_version: None,
@@ -328,6 +335,9 @@ impl NotchApp {
         if self.cfg.show_clipboard {
             v.push(Page::Clipboard);
         }
+        if self.cfg.show_notes {
+            v.push(Page::Notes);
+        }
         v.push(Page::Settings);
         v
     }
@@ -343,6 +353,7 @@ impl NotchApp {
             Peek::Battery { .. } => self.cfg.show_devices && self.cfg.battery_peek,
             Peek::Water => self.cfg.show_water && self.cfg.water_enabled,
             Peek::Timer { .. } => self.cfg.show_timer,
+            Peek::Note { .. } => self.cfg.show_notes,
             Peek::Brightness { .. } | Peek::Text { .. } => true,
         }
     }
@@ -900,6 +911,57 @@ impl eframe::App for NotchApp {
                 4.0,
             );
         }
+        // Screen tool (pen/magnifier) gate: while drawing or
+        // using the lens the notch retracts fully upward and
+        // stays hidden; when the tool closes it comes back
+        // as the normal collapsed pill (1 Jan 2027 request).
+        let tool_active = crate::state::screen_tool_active();
+        match crate::state::tool_transition(self.tool_was_active, tool_active) {
+            crate::state::ToolTransition::HideNotch => {
+                self.expanded = false;
+                self.revealed = false;
+                self.force_open_until = None;
+                self.peek = None;
+                self.hover_since = None;
+            }
+            crate::state::ToolTransition::RestoreNotch => {
+                self.expanded = false;
+                self.revealed = true;
+                self.manual_retract = false;
+                self.retract_suppress = false;
+                self.hover_since = None;
+                self.last_activity = Instant::now();
+            }
+            crate::state::ToolTransition::None => {}
+        }
+        self.tool_was_active = tool_active;
+        if tool_active {
+            // Nothing may reveal/expand/peek over the tool.
+            self.expanded = false;
+            self.revealed = false;
+            self.force_open_until = None;
+            self.peek = None;
+        }
+        // Quick Notes reminders: fire once (peek + beep),
+        // only when Notes page enabled and no screen tool is
+        // up; disabled page = no reminders fire at all.
+        if self.cfg.show_notes && !tool_active && !self.hidden {
+            let due = self.notes.take_due(crate::state::now_unix());
+            if let Some((id, title)) = due.into_iter().next() {
+                win::beep();
+                self.set_peek(Peek::Note { id, title }, 8.0);
+            }
+        }
+        // Note editor expands with the notch at the top:
+        // keep the notch open while editing.
+        let editor_open = self.cfg.show_notes && self.notes.editor_open() && !tool_active;
+        if editor_open {
+            self.expanded = true;
+            self.revealed = true;
+            self.manual_retract = false;
+            self.last_activity = Instant::now();
+        }
+
         // Right-click anywhere on the notch (collapsed or
         // expanded) retracts it fully to the sliver, Notchi-style.
         // No context menu, no other action. Reveal is the usual
@@ -958,7 +1020,7 @@ impl eframe::App for NotchApp {
         // (within the collapsed pill's x-range, y <= 3px) slides
         // the notch back down, Notchi-style.
         let ppp0 = ctx.pixels_per_point();
-        if !self.hidden {
+        if !self.hidden && !tool_active {
             if let Some((cx, cy)) = win::cursor_pos() {
                 let screen_w = win::screen_width() as f32;
                 let half = (theme::COLLAPSED_W / 2.0 + 24.0) * ppp0;
@@ -976,6 +1038,7 @@ impl eframe::App for NotchApp {
         // Only counts once mostly slid down, so revealing does not
         // instantly expand.
         let hovering = !self.hidden
+            && !tool_active
             && !self.retract_suppress
             && self.slide.x > 0.85
             && self.cursor_inside(ctx);
@@ -1023,8 +1086,12 @@ impl eframe::App for NotchApp {
         {
             self.revealed = false;
         }
-        if !self.cfg.auto_hide && !self.manual_retract {
+        if !self.cfg.auto_hide && !self.manual_retract && !tool_active {
             self.revealed = true;
+        }
+        if tool_active {
+            self.revealed = false;
+            self.expanded = false;
         }
 
         // Devices: poll fast + refresh immediately while the
@@ -1150,13 +1217,25 @@ impl eframe::App for NotchApp {
         // other apps, so the fixed window ate them all.
         {
             let ppp = ctx.pixels_per_point();
-            let l = (pill_rect.min.x * ppp).floor() as i32;
-            let t = (pill_rect.min.y * ppp).floor() as i32;
-            let r = (pill_rect.max.x * ppp).ceil() as i32;
-            let b = (pill_rect.max.y * ppp).ceil() as i32;
+            // Editor panel (top-center, 540x372) joins the hit
+            // rect while open so its fields receive clicks.
+            let hit_rect = if editor_open {
+                pill_rect.union(egui::Rect::from_min_size(
+                    egui::pos2((theme::WIN_W - 540.0) / 2.0, 6.0),
+                    egui::vec2(540.0, 372.0),
+                ))
+            } else {
+                pill_rect
+            };
+            let l = (hit_rect.min.x * ppp).floor() as i32;
+            let t = (hit_rect.min.y * ppp).floor() as i32;
+            let r = (hit_rect.max.x * ppp).ceil() as i32;
+            let b = (hit_rect.max.y * ppp).ceil() as i32;
             win::set_pill_hit_rect(l, t.max(0), r, b);
             let pointer_down = ctx.input(|i| i.pointer.any_down());
-            let inside = pointer_down || self.cursor_inside(ctx);
+            let inside = pointer_down
+                || self.cursor_inside(ctx)
+                || (editor_open && self.cursor_local(ctx).is_some_and(|p| hit_rect.contains(p)));
             let shoulder = shoulder_w(self.radius.x); // v13 shoulders back, seamless
             win::update_click_through(
                 self.hwnd_raw,
@@ -1244,6 +1323,10 @@ impl eframe::App for NotchApp {
                 }
             });
 
+        if editor_open {
+            pages::notes::editor_ui(ctx, &mut self.notes, accent);
+        }
+
         // Idle repaint policy (audit P-2, see
         // state::repaint_delay_ms): collapsed idle sleeps to
         // a 1s clock tick. Hover/reveal approach wakes the UI
@@ -1257,6 +1340,18 @@ impl eframe::App for NotchApp {
             let ms = at.saturating_duration_since(now).as_millis() as u64;
             deadline_ms = Some(deadline_ms.map_or(ms, |d: u64| d.min(ms)));
         };
+        if tool_active {
+            // Poll for tool exit so the notch returns promptly.
+            consider(now + Duration::from_millis(50));
+        }
+        if self.cfg.show_notes {
+            if let Some(t) =
+                crate::state::note_next_reminder(&self.notes.notes, crate::state::now_unix())
+            {
+                let secs = (t - crate::state::now_unix()).max(0) as u64;
+                consider(now + Duration::from_secs(secs));
+            }
+        }
         if let Some((_, until)) = &self.peek {
             consider(*until);
         }
@@ -1683,6 +1778,30 @@ impl NotchApp {
                     );
                 });
             }
+            Peek::Note { id, title } => {
+                let id = *id;
+                let title = title.clone();
+                ui.horizontal_centered(|ui| {
+                    icons::ui_icon(ui, icons::NOTE, 18.0, accent);
+                    ui.add_space(2.0);
+                    theme::label(
+                        ui,
+                        egui::RichText::new(crate::arabic::shape(&title))
+                            .size(14.0)
+                            .strong()
+                            .color(theme::text()),
+                    );
+                    ui.add_space(8.0);
+                    if theme::pointer(
+                        ui.add(egui::Button::new("Snooze 10m").corner_radius(theme::RADIUS_MEDIUM)),
+                    )
+                    .clicked()
+                    {
+                        self.notes.snooze(id, 10);
+                        self.peek = None;
+                    }
+                });
+            }
             Peek::Water => {
                 ui.horizontal_centered(|ui| {
                     ui.add_space(((ui.available_width() - 252.0) / 2.0).max(0.0));
@@ -1791,6 +1910,7 @@ impl NotchApp {
                 &self.clip_cmd,
                 accent,
             ),
+            Page::Notes => pages::notes::ui(&mut content, &mut self.notes, accent),
             Page::Settings => {
                 if pages::settings::ui(&mut content, &mut self.cfg, accent) {
                     theme::set_style(&self.cfg.style);
@@ -1823,7 +1943,13 @@ impl NotchApp {
                 .x;
             // With 10 pages (Clipboard added) inactive pills
             // shrink a touch so the row still fits 440px.
-            let inactive_w = if pages.len() > 9 { 30.0 } else { 32.0 };
+            let inactive_w = if pages.len() > 10 {
+                27.0
+            } else if pages.len() > 9 {
+                30.0
+            } else {
+                32.0
+            };
             let target = if self.page == *page {
                 // pad 12 + icon 17 + gap 6 + label + pad 12
                 47.0 + label_w

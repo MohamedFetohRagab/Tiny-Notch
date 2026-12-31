@@ -14,6 +14,8 @@ pub struct Config {
     pub show_shelf: bool,
     #[serde(default = "default_true")]
     pub show_clipboard: bool,
+    #[serde(default = "default_true")]
+    pub show_notes: bool,
     /// v15 whole-notch style: classic|acrylic|glass|midnight|light|sunset
     pub style: String,
     /// v15 user-chosen program paths for Shortcuts page.
@@ -82,6 +84,7 @@ impl Default for Config {
             show_shortcuts: true,
             show_shelf: true,
             show_clipboard: true,
+            show_notes: true,
             style: "classic".to_string(),
             shortcuts: Vec::new(),
             timer_minutes: 25,
@@ -544,6 +547,174 @@ impl ClipboardHistory {
     }
 }
 
+/// Deleted-clipboard tombstones (1 Jan 2027): content the
+/// user deleted in Brim must not reappear from a refresh
+/// re-read or the WinRT merge. Persisted like pins/history.
+/// A genuine new copy of the same content clears its
+/// tombstone in the worker (re-copy brings it back).
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredTombstone {
+    pub hashes: Vec<String>,
+    pub kind: String,
+    pub preview_norm: String,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ClipboardDeleted {
+    pub entries: Vec<StoredTombstone>,
+}
+
+impl ClipboardDeleted {
+    fn path() -> PathBuf {
+        config_dir().join("clipboard-deleted.json")
+    }
+    pub fn load() -> Vec<crate::state::ClipTombstone> {
+        let stored: Self = std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        stored
+            .entries
+            .iter()
+            .take(100)
+            .map(|e| crate::state::ClipTombstone {
+                hashes: e
+                    .hashes
+                    .iter()
+                    .filter_map(|h| u64::from_str_radix(h, 16).ok())
+                    .filter(|h| *h != 0)
+                    .collect(),
+                kind: match e.kind.as_str() {
+                    "text" => Some(crate::state::ClipKind::Text),
+                    "image" => Some(crate::state::ClipKind::Image),
+                    "files" => Some(crate::state::ClipKind::Files),
+                    "other" => Some(crate::state::ClipKind::Other),
+                    _ => None,
+                },
+                preview_norm: e.preview_norm.clone(),
+            })
+            .filter(|t| !t.hashes.is_empty() || !t.preview_norm.is_empty())
+            .collect()
+    }
+    pub fn save(entries: &[crate::state::ClipTombstone]) {
+        let stored = Self {
+            entries: entries
+                .iter()
+                .take(100)
+                .map(|t| StoredTombstone {
+                    hashes: t.hashes.iter().map(|h| format!("{h:x}")).collect(),
+                    kind: match t.kind {
+                        Some(crate::state::ClipKind::Text) => "text".into(),
+                        Some(crate::state::ClipKind::Image) => "image".into(),
+                        Some(crate::state::ClipKind::Files) => "files".into(),
+                        Some(crate::state::ClipKind::Other) => "other".into(),
+                        None => String::new(),
+                    },
+                    preview_norm: t.preview_norm.clone(),
+                })
+                .collect(),
+        };
+        let path = Self::path();
+        let write = (|| -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let text = serde_json::to_string(&stored)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            let tmp = path.with_extension("json.tmp");
+            {
+                use std::io::Write;
+                let mut f = std::fs::File::create(&tmp)?;
+                f.write_all(text.as_bytes())?;
+                f.sync_all()?;
+            }
+            std::fs::rename(&tmp, &path)
+        })();
+        if let Err(e) = write {
+            crate::log::error(&format!("clipboard deleted save failed: {e}"));
+        }
+    }
+}
+
+/// Quick Notes store (1 Jan 2027): notes + reminders in
+/// notes.json, atomic save like pins/history.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StoredNote {
+    pub id: u64,
+    pub title: String,
+    pub body: String,
+    pub pinned: bool,
+    pub reminder_unix: Option<i64>,
+    pub updated_unix: i64,
+}
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotesStore {
+    pub notes: Vec<StoredNote>,
+}
+impl NotesStore {
+    fn path() -> PathBuf {
+        config_dir().join("notes.json")
+    }
+    pub fn load() -> Vec<crate::state::Note> {
+        let stored: Self = std::fs::read_to_string(Self::path())
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        stored
+            .notes
+            .into_iter()
+            .take(200)
+            .map(|n| crate::state::Note {
+                id: n.id,
+                title: n.title,
+                body: n.body,
+                pinned: n.pinned,
+                reminder_unix: n.reminder_unix,
+                updated_unix: n.updated_unix,
+            })
+            .collect()
+    }
+    pub fn save(notes: &[crate::state::Note]) {
+        let stored = Self {
+            notes: notes
+                .iter()
+                .take(200)
+                .map(|n| StoredNote {
+                    id: n.id,
+                    title: n.title.clone(),
+                    body: n.body.clone(),
+                    pinned: n.pinned,
+                    reminder_unix: n.reminder_unix,
+                    updated_unix: n.updated_unix,
+                })
+                .collect(),
+        };
+        let path = Self::path();
+        let write = (|| -> std::io::Result<()> {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            let text = serde_json::to_string_pretty(&stored)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            let tmp = path.with_extension("json.tmp");
+            {
+                use std::io::Write;
+                let mut f = std::fs::File::create(&tmp)?;
+                f.write_all(text.as_bytes())?;
+                f.sync_all()?;
+            }
+            std::fs::rename(&tmp, &path)
+        })();
+        if let Err(e) = write {
+            crate::log::error(&format!("notes save failed: {e}"));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,5 +792,18 @@ mod tests {
         let text = serde_json::to_string(&stored).unwrap();
         let back: StoredClip = serde_json::from_str(&text).unwrap();
         assert_eq!(crate::state::CapturedClip::from(&back), clip);
+    }
+
+    #[test]
+    fn clipboard_deleted_roundtrip() {
+        let stored = StoredTombstone {
+            hashes: vec!["abc123".into()],
+            kind: "text".into(),
+            preview_norm: "hello world".into(),
+        };
+        let text = serde_json::to_string(&stored).unwrap();
+        let back: StoredTombstone = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.hashes, vec!["abc123".to_string()]);
+        assert_eq!(back.preview_norm, "hello world");
     }
 }

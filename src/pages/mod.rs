@@ -1,6 +1,7 @@
 pub mod clipboard;
 pub mod devices;
 pub mod music;
+pub mod notes;
 pub mod notifications;
 pub mod pen;
 pub mod settings;
@@ -20,6 +21,7 @@ pub enum Page {
     Shortcuts,
     Shelf,
     Clipboard,
+    Notes,
     Settings,
 }
 
@@ -35,6 +37,7 @@ impl Page {
             Page::Shortcuts => "Apps",
             Page::Shelf => "Shelf",
             Page::Clipboard => "Clipboard",
+            Page::Notes => "Notes",
             Page::Settings => "Settings",
         }
     }
@@ -49,6 +52,7 @@ impl Page {
             Page::Shortcuts => crate::icons::GRID,
             Page::Shelf => crate::icons::SAFE,
             Page::Clipboard => crate::icons::CLIPBOARD,
+            Page::Notes => crate::icons::NOTE,
             Page::Settings => crate::icons::SETTINGS,
         }
     }
